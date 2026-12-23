@@ -2803,7 +2803,7 @@ class Party {
   /* ---------- and comes in ---------- */
   guestTick(now) {
     const g = this.g, all = this.link.others(), h = all.find(q => q.st && q.st.r === 'h'); if (!h) { if (now - this.hostAt > (this.link.kind === 'web' ? 6000 : 12000) || all.some(q => q.id === this.hid && q.st.r === 'x')) this.leave('The host left, so the party closed.'); return; } this.hostAt = now; this.hid = h.id; const L = h.st.lob; if (L && L !== this.raw) { if (L.v !== WIRE) return this.leave('You and your friend have different versions of the game. Reload, or get the newest file, and try again.'); this.raw = L; const ok = this.sane(L); if (ok) { this.lob = ok; this.ph = ok.ph; g.ui.drawParty(); if (g.sim instanceof Mirror && this.played === ok.m) g.sim.people(ok.pl); } }
-    if (!this.lob) return; const id = this.link.me, me = this.lob.pl.find(p => p[1] === id); if (!me) { this.outAt = this.outAt || now; if (now - this.outAt > 5000) this.leave(this.in ? 'You dropped out of the party. Join again with the same code.' : 'That party is full.'); return; } this.outAt = 0; this.in = true; if (g.ui.screen === 'join') { g.ui.note(''); g.ui.go('party'); }
+    if (!this.lob) return; const id = this.link.me, me = this.lob.pl.find(p => p[1] === id); if (!me) { const full = this.lob.pl.length >= P_MAX; this.outAt = this.outAt || now; if (now - this.outAt > (full ? 4000 : 12000)) this.leave(this.in ? 'You dropped out of the party. Join again with the same code.' : full ? 'That party is full.' : 'The host’s game did not answer. Ask them to bring it back up on their screen, then try again.'); return; } this.outAt = 0; this.in = true; if (g.ui.screen === 'join') { g.ui.note(''); g.ui.go('party'); }
     const w = h.st.snap; if (w && w.h !== this.sh) { this.sh = w.h; if (g.sim instanceof Mirror && this.played === this.lob.m) g.sim.feed(w, now); } if (g.busy) return;
     if (g.sim instanceof Mirror && this.played === this.lob.m && g.sim.me !== me[0]) this.played = 0; if (this.lob.ph === 1 && this.lob.m !== this.played) { this.played = this.lob.m; g.follow(this.lob, me[0]); } else if (this.lob.ph === 0 && this.played && ['play', 'pause', 'end'].includes(g.mode)) g.lobby();
   }
@@ -3008,7 +3008,7 @@ class Game {
     let inTime = document.fonts.check('64px Shrikhand'); fonts.then(() => { if (!inTime) { this.show.repaint(); this.logo(); } }); this.ui = new UI(this); this.logo(); if (matchMedia('(pointer:coarse)').matches) { this.sides.touch = 0; this.sides.kb = 1; } if (matchMedia('(prefers-reduced-motion:reduce)').matches) this.set.shake = 0;
     for (const k in OPTS) this.applySettings(k, true); this.attract(); this.size(); addEventListener('resize', () => this.size()); document.addEventListener('visibilitychange', () => { this.away(document.hidden); if (document.hidden) { if (this.mode === 'play' && !this.party.on) this.pause(true); this.sound.hush(true); } else this.sound.hush(this.mode === 'pause' && this.ui.screen !== 'options'); });
     this.canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); $('load').textContent = 'The graphics driver reset. Reload the page to carry on.'; $('load').classList.add('say'); $('doors').classList.add('shut'); });
-    this.ui.go('title', true); this.draw(1 / 60); await tick(); $('doors').classList.remove('shut'); $('load').classList.remove('say'); if (!window.__TEST__) requestAnimationFrame(t => { this.last = t; this.loop(t); }); this.ready = true;
+    this.ui.go('title', true); this.draw(1 / 60); await tick(); $('doors').classList.remove('shut'); $('load').classList.remove('say'); this.last = performance.now(); if (!window.__TEST__) { requestAnimationFrame(t => { this.last = t; this.loop(t); }); setInterval(() => { if (this.party.on && !this.bg && performance.now() - this.last > 260) this.away(true); }, 120); } this.ready = true;
     const inv = !(window.claude && window.claude.use) && new URLSearchParams(location.search).get('party'); if (inv) { this.ui.go('join'); $('jcode').value = cleanCode('party=' + inv); this.party.join('party=' + inv); }
   }
   /* the title is painted, not typed */
@@ -3072,12 +3072,12 @@ class Game {
   }
 
   /* ---------- frame ---------- */
-  loop(t) { requestAnimationFrame(q => this.loop(q)); const ms = t - this.last; this.last = t; if (ms <= 0) return; this.pace(ms); this.tick(Math.min(.1, ms / 1000)); }
+  loop(t) { requestAnimationFrame(q => this.loop(q)); if (this.bg && !document.hidden) this.away(false); const ms = t - this.last; this.last = t; if (ms <= 0) return; this.pace(ms); this.tick(Math.min(.1, ms / 1000)); }
   /* if the machine cannot keep up, draw fewer pixels */
   pace(ms) { if (document.hidden || ms > 250) return; this.nSlow++; this.slow += ms; if (this.nSlow >= 50) { const a = this.slow / this.nSlow; this.nSlow = this.slow = 0; if (a > 23 && this.q > .45) { this.q *= a > 34 ? .74 : .86; this.size(); } } }
-  /* a party's match must not stop because the host looked at another tab: keep it going without drawing */
+  /* a browser stops drawing a page nobody can see, and does not always say so. A party must not stop for that: keep it going without drawing until it draws again */
   away(gone) {
-    clearInterval(this.bg); if (this.wk) this.wk.terminate(); this.wk = null; if (!gone || !this.party.on) return; this.last = performance.now(); const beat = () => { const t = performance.now(); let left = Math.min(1.5, (t - this.last) / 1000); if (left < .008) return; this.last = t; this.party.tick(t); while (left > 0) { this.advance(Math.min(.1, left)); left -= .1; } }; this.bg = setInterval(beat, 16);
+    clearInterval(this.bg); this.bg = 0; if (this.wk) this.wk.terminate(); this.wk = null; if (!gone || !this.party.on) return; this.last = performance.now(); const beat = () => { const t = performance.now(); let left = Math.min(1.5, (t - this.last) / 1000); if (left < .008) return; this.last = t; this.party.tick(t); while (left > 0) { this.advance(Math.min(.1, left)); left -= .1; } }; this.bg = setInterval(beat, 16);
     /* a hidden tab's timers run once a second; a worker's keep time, where the page may have one */
     try { this.wk = new Worker(URL.createObjectURL(new Blob(['setInterval(()=>postMessage(0),16)'], { type: 'text/javascript' }))); this.wk.onmessage = beat; this.wk.onerror = e => e.preventDefault(); } catch (e) { /* once a second, then */ }
   }
