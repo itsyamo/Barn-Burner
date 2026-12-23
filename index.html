@@ -137,6 +137,7 @@ th{font-weight:800;color:var(--corn)}
 .sides.two{grid-template-columns:repeat(2,minmax(0,1fr))}.sides.two .team{padding:11px 13px 15px;align-content:start;justify-items:stretch}.tname{display:flex;align-items:center;justify-content:center;gap:10px}.tname .crest{width:50px;height:50px}
 .seats{display:grid;gap:8px;margin-top:4px}.team .seat{display:grid;grid-template-columns:18px 1fr auto;align-items:center;gap:10px;width:100%;min-height:44px;margin:0;padding:6px 13px;background:var(--cream);color:var(--ink);font-size:1.2rem;text-align:left;box-shadow:0 3px 0 rgba(0,0,0,.25)}.seat i{width:18px;height:18px;border-radius:50%;box-shadow:inset 0 0 0 2px rgba(43,19,16,.55)}.seat b{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.seat span{font-size:1rem;font-weight:700;color:#7a4b1a}
 .team .seat.cpu{background:rgba(255,243,218,.20);color:#fff;box-shadow:none}.seat.cpu span{color:#ffe9c4}.team .seat.cpu:not(:disabled):hover{background:rgba(255,243,218,.36)}.team .seat.me{outline:3px solid var(--corn)}.seat:disabled{cursor:default}.seat.cpu:disabled{opacity:.72}
+@media(min-width:621px){#partyOpts{grid-template-columns:repeat(2,minmax(0,1fr))}#partyOpts .opt:last-child:nth-child(odd){grid-column:1/-1}}
 #s-party .note{margin-top:11px}#s-party .opts{margin-top:10px}.opt:disabled{cursor:default}.opt:disabled .val i{visibility:hidden}.row b{font-size:1.25rem;font-weight:800}
 
 /* ---------- in the game ---------- */
@@ -1584,6 +1585,17 @@ function packEvent(s, n, ms, e) {
   return [n, Math.round(ms), e.type, d];
 }
 
+/* ---------- guest on the other team: the same picture, with the rink turned half way round ----------
+   Everybody online skates up his own screen. The host's team already does in the host's numbers. For the others
+   each packet is turned as it comes in, and what their hands do is turned back on its way out. */
+const W_SCOOP = W_ACT.indexOf('scoop');
+function turnMatch(w) {
+  const n = v => (v ? -v : 0), face = a => (a + 314 > 314 ? a - 314 : a + 314), o = Object.assign({}, w, { m: w.m.slice(), k: w.k.slice() }); o.m[6] = n(w.m[6]); for (const i of [0, 1, 3, 4, 9]) o.k[i] = n(w.k[i]);
+  o.p = w.p.map((q, i) => { const r = q.slice(); for (const j of i < 6 ? [0, 1, 2, 3, 8, 9] : [0, 1, 2, 3]) r[j] = n(q[j]); r[4] = face(num(q[4])); if (i < 6 && q[10] === W_SCOOP) r[12] = n(q[12]); return r; });
+  if (w.i) o.i = w.i.map(q => { const r = q.slice(); r[1] = n(q[1]); r[2] = n(q[2]); return r; }); if (w.b) o.b = w.b.map(q => { const r = q.slice(); r[0] = n(q[0]); r[1] = n(q[1]); return r; }); if (w.u) o.u = [n(w.u[0]), n(w.u[1]), w.u[2], w.u[3]];
+  if (Array.isArray(w.e)) o.e = w.e.map(e => { if (!Array.isArray(e) || !e[3]) return e; const d = Object.assign({}, e[3]); for (const k of ['x', 'z']) if (typeof d[k] === 'number') d[k] = -d[k]; for (const k of ['vv', 'ww']) if (Array.isArray(d[k])) d[k] = [n(d[k][0]), d[k][1], n(d[k][2])]; return [e[0], e[1], e[2], d]; }); return o;
+}
+
 /* ---------- host: a guest's hands ----------
    Presses and releases are replayed with the gaps they were made with, however the packets bunch up,
    so a half-strength pass over there is a half-strength pass over here. */
@@ -1610,9 +1622,9 @@ class Remote {
 /* guest: the same hands, on their way out */
 class Hands {
   constructor() { this.n = 0; this.ev = []; this.was = {}; }
-  pack(i, now, own) {
+  pack(i, now, own, turn) {
     for (let k = 0; k < W_KEYS.length; k++) { const K = W_KEYS[k], on = !!i[K]; if (on !== !!this.was[K]) { this.was[K] = on; this.ev.push([++this.n, on ? k + 1 : -k - 1, Math.round(now), own ? 1 : 0]); } } if (this.ev.length > 14) this.ev.splice(0, this.ev.length - 14);
-    const a = [c2(i.mx), c2(i.mz), (i.aim ? 1 : 0) | (i.rs ? 2 : 0) | (i.sep ? 4 : 0)]; if (i.aim || i.rs) a.push(c2(i.ax), c2(i.az), c2(i.kx), c2(i.kz), i.net, c2(i.nx), c2(i.ny), Math.round(i.travel || 0)); if (i.rs) a.push(c2(i.rsx), c2(i.rsy));
+    const s = turn ? -1 : 1, a = [c2(i.mx * s), c2(i.mz * s), (i.aim ? 1 : 0) | (i.rs ? 2 : 0) | (i.sep ? 4 : 0)]; if (i.aim || i.rs) a.push(c2(i.ax * s), c2(i.az * s), c2(i.kx * s), c2(i.kz * s), i.net * s, c2(i.nx * s), c2(i.ny), Math.round(i.travel || 0)); if (i.rs) a.push(c2(i.rsx * s), c2(i.rsy * s));
     return { ct: Math.round(now), in: a, ev: this.ev.slice() };
   }
 }
@@ -1633,6 +1645,7 @@ class Mirror extends Sim {
   /* ---- a packet arrives ---- */
   feed(w, now) {
     if (!w || !Array.isArray(w.p) || w.p.length !== 8 || !Array.isArray(w.m) || !Array.isArray(w.k)) return; const L = this.buf[this.buf.length - 1]; if (L && w.h <= L.h) return;
+    const mine = this.humans[this.me], way = (w.m[6] < 0 ? -1 : 1) * (mine && mine.team === 1 ? -1 : 1); this.turn = way > 0; if (this.turn) w = turnMatch(w);       // -1 is up the screen
     this.heard = now; const lag = now - num(w.h); this.off = this.off === null || lag < this.off ? lag : this.off + .03; this.jit = Math.max(this.jit * .985, Math.min(lag - this.off, 260)); this.buf.push(w); if (this.buf.length > 60) this.buf.shift();
     const a = w.a && w.a[this.me]; if (Array.isArray(a) && a[1]) { const r = now - num(a[1]) - num(a[2]); if (r >= 0 && r < 3000) this.rtt = lerp(this.rtt, r, .12); }
     for (const e of Array.isArray(w.e) ? w.e : []) { if (!Array.isArray(e) || !(e[0] > this.seen) || !W_EVENTS.has(e[2])) continue; this.seen = e[0]; const d = { type: e[2] }; for (const k in e[3] || {}) { const v = e[3][k]; d[k] = typeof v === 'string' && v[0] === '#' ? this.all[+v.slice(1)] : v; } this.queue.push({ at: num(e[1]), d, mine: d.p === this.mine || d.b === this.mine || d.a === this.mine }); }
@@ -2791,7 +2804,7 @@ class Party {
     this.pl.forEach((p, i) => { p.i = i; }); const g = GOALIES.map(x => x.id).sort(() => Math.random() - .5).slice(0, 2), G = this.g; this.m++; this.ph = 1; this.recent = []; for (const m of this.mates.values()) { m.hands.q.length = 0; m.hands.held = {}; m.hands.got = performance.now() + 4000; m.idle = false; } this.deal_ = { g, up: this.pl[0].team }; this.link.set({ snap: null }); this.push(); return this.setup(this.lob, 0);
   }
   /* the same match, described the same way for everybody */
-  setup(lob, me) { const o = P_OPTS.map((k, i) => clamp(num(lob.s[i]) | 0, 0, OPTS[k].names.length - 1)), names = []; for (const p of lob.pl) names[p[0]] = p[2]; return { names, opt: { ...matchRules(o[1]), pace: OPTS.pace.vals[o[2]], skill: o[0], power: !!o[3], alternate: o[4] === 0, upTeam: lob.up ? 1 : 0, seed: Math.random() * 1e9 | 0, lines: lob.ln, goalies: lob.g, humans: lob.pl.slice().sort((a, b) => a[0] - b[0]).map(p => ({ team: p[3], dev: p[0] === me ? this.g.hand() : 'net:' + p[1] })) } }; }
+  setup(lob, me) { const o = P_OPTS.map((k, i) => clamp(num(lob.s[i]) | 0, 0, OPTS[k].names.length - 1)), names = []; for (const p of lob.pl) names[p[0]] = p[2]; return { names, opt: { ...matchRules(o[1]), pace: OPTS.pace.vals[o[2]], skill: o[0], power: !!o[3], alternate: false, upTeam: (lob.pl.find(p => p[0] === me) || [])[3] ? 1 : 0, seed: Math.random() * 1e9 | 0, lines: lob.ln, goalies: lob.g, humans: lob.pl.slice().sort((a, b) => a[0] - b[0]).map(p => ({ team: p[3], dev: p[0] === me ? this.g.hand() : 'net:' + p[1] })) } }; }
   over() { if (this.host && this.ph === 1) { this.ph = 2; this.push(); } }
   back() { if (this.host) { this.ph = 0; this.link.set({ snap: null }); this.push(); } }
 
@@ -2815,7 +2828,7 @@ class Party {
     if (!Array.isArray(L.pl) || !Array.isArray(L.s)) return null; const line = Array.isArray(L.ln) && L.ln.length === 2 && L.ln.every(l => Array.isArray(l) && l.length === 3 && new Set(l).size === 3 && l.every(i => byId(i))) ? L.ln : DEFAULT_LINES, g = Array.isArray(L.g) && L.g.length === 2 && L.g.every(i => GOALIES.some(x => x.id === i)) ? L.g : ['latch', 'gates'];
     return { s: L.s, ln: line, g, up: L.up ? 1 : 0, m: num(L.m), ph: [0, 1, 2].includes(L.ph) ? L.ph : 0, pub: L.pub ? 1 : 0, pl: L.pl.slice(0, P_MAX).filter(p => Array.isArray(p) && p[0] >= 0 && p[0] < P_MAX).map(p => [p[0] | 0, String(p[1]).slice(0, 64), cleanName(p[2]), p[3] ? 1 : 0, clamp(num(p[4]) | 0, 0, 2)]) };
   }
-  out(inp, s, now) { const w = this.hands.pack(inp, now, s.puck.owner === s.mine && !!s.mine); if (this.link) this.link.set(w); return this.hands.n; }
+  out(inp, s, now) { const w = this.hands.pack(inp, now, s.puck.owner === s.mine && !!s.mine, s.turn); if (this.link) this.link.set(w); return this.hands.n; }
 }
 </script>
 <script>
@@ -2972,7 +2985,7 @@ class UI {
   drawParty() {
     const P = this.g.party, L = P.lob; if (!L || !P.on) return; const me = P.link.me, boss = L.pl[0], f = document.activeElement && document.activeElement.dataset, key = f && (f.seat ? `[data-seat="${f.seat}"]` : f.popt ? `[data-popt="${f.popt}"]` : ''), locked = L.ph === 1; $('pcode').textContent = P.code; $('pcount').textContent = `${L.pl.length} of ${P_MAX} players`;
     for (const t of [0, 1]) $('seats' + t).innerHTML = [0, 1, 2].map(k => { const p = L.pl.find(q => q[3] === t && q[4] === k), mine = p && p[1] === me; return `<button class="seat${p ? '' : ' cpu'}${mine ? ' me' : ''}" type="button" data-seat="${t},${k}"${p || locked ? ' disabled' : ''}><i style="background:${p ? PCOL[p[0] % 6] : 'transparent'}"></i><b>${p ? esc(p[2]) : 'CPU'}</b><span>${mine ? 'You' : p && p === boss ? 'Host' : p ? '' : locked ? '' : 'Sit here'}</span></button>`; }).join('');
-    const row = (k, l, v) => `<button class="opt" type="button" data-popt="${k}"${P.host ? '' : ' disabled'}><span>${l}</span><span class="val"><i aria-hidden="true">‹</i><b>${v}</b><i aria-hidden="true">›</i></span></button>`; $('partyOpts').innerHTML = P_OPTS.map((k, i) => row(k, OPTS[k].label, OPTS[k].names[clamp(num(L.s[i]) | 0, 0, OPTS[k].names.length - 1)])).join('') + (P.link.kind === 'claude' ? row('pub', 'Visibility', L.pub ? 'Public' : 'Private') : '');
+    const row = (k, l, v) => `<button class="opt" type="button" data-popt="${k}"${P.host ? '' : ' disabled'}><span>${l}</span><span class="val"><i aria-hidden="true">‹</i><b>${v}</b><i aria-hidden="true">›</i></span></button>`; $('partyOpts').innerHTML = P_OPTS.map((k, i) => k === 'ends' ? '' : row(k, OPTS[k].label, OPTS[k].names[clamp(num(L.s[i]) | 0, 0, OPTS[k].names.length - 1)])).join('') + (P.link.kind === 'claude' ? row('pub', 'Visibility', L.pub ? 'Public' : 'Private') : '');
     $('pwait').textContent = locked ? 'The match is on. Joining' : boss ? 'Waiting for ' + boss[2] + ' to start' : ''; if (key) document.querySelector('#s-party ' + key)?.focus({ preventScroll: true });
   }
   /* parties that can be joined without a code */
