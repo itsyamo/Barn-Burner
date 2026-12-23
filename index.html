@@ -307,7 +307,7 @@ th{font-weight:800;color:var(--corn)}
       <p class="intro small"><strong>Skill stick:</strong> pull the right stick back and flick it at the net to shoot. Without the puck, flick it towards somebody to hit him. <strong>No mouse?</strong> <kbd>J</kbd> passes and <kbd>K</kbd> shoots, aimed the way you are skating.</p>
       <p class="intro small"><strong>Online:</strong> Host online opens a party with a four-letter code. Friends choose Join a party and type the code, or pick your party from the list. Up to six can play, and CPU skaters fill the empty places.</p>
       <div class="tips">
-        <div><h3>Scoring</h3><p>Point at a corner of the net and the puck goes there. Goalies stop slow shots from straight on, so wind up first, or pass across the net and hold shoot before the puck arrives for a one-timer.</p></div>
+        <div><h3>Scoring</h3><p>Point at a corner of the net and the puck goes there. Goalies see long shots coming, so get in close. Best of all, pass across the net and hold shoot before the puck arrives for a one-timer.</p></div>
         <div><h3>Passing</h3><p>The broken ring shows who will get it. Hold the button to pass harder: the ring round your own skater fills up as you do. Point at open ice to pass into space.</p></div>
         <div><h3>Saucer pass</h3><p>Hold pass until the ring is full and turns yellow, then let go. The puck lifts over the sticks of anyone in the way and comes down for your team-mate. Use it when an opponent is standing in the lane.</p></div>
         <div><h3>Hitting</h3><p>Big skaters flatten anyone. Small ones bounce off big ones. Hit somebody beside the low side boards and he goes over into the snow. Yes, you can flatten the goalie.</p></div>
@@ -377,9 +377,11 @@ const PERIOD = 1200;                    // twenty minutes on the board...
 const CLOCK_RATE = PERIOD / 240;        // ...that run off in four
 const POWER_TIME = 13;                  // seconds a power-up lasts
 const POWER_DROP = 0.2;                 // how often flattening somebody knocks one loose
-/* people's shots: how late a goalie is to a quick one and to a full wind-up, how often one fools him outright, how far the wind-up gives it away,
-   how well he slides across, and how much of his width counts. BURN: how often a flaming shot goes through him */
-const SNIPE = { quick: .02, full: .05, foolQ: .12, foolF: .32, tip: .10, slide: .60, wideQ: .90, wideF: .80 }, BURN = .85;
+/* people's shots, set against the arcade classic: most goals come from in close, off a pass, a move or a loose puck, and few from far out.
+   quick/full: how late a goalie is to a tap and to a full wind-up. foolQ/foolF: how often one fools him outright. tip: how far the wind-up gives it away.
+   slide: how well he gets across. wideQ/wideF: how much of his width counts. near/far: from here to here he sees it better and better.
+   burn: how often a flaming shot goes through him instead of off him, and hotV how fast it is */
+const SNIPE = { quick: .02, full: .05, foolQ: .12, foolF: .32, tip: .10, slide: .60, wideQ: .90, wideF: .80, near: 7.5, far: 11.5, burn: .28, hotV: 41 };
 const UP_TIME = .62, KEEPER_UP = .42;    // seconds to climb back onto the skates: a goalie is quicker about it
 const ICE_TIME = 4;                     // seconds somebody stays frozen if he does not break out
 
@@ -427,7 +429,7 @@ const DEFAULT_LINES = [['skiff', 'dunmore', 'oakes'], ['thistle', 'pepperell', '
 
 /* who: 'self' sticks to the skater who grabbed it and is lost when his team scores */
 const POWERS = {
-  hot:    { name: 'Hot Shot',     call: 'Hot shot!',    color: '#f0601e', who: 'self',  desc: 'Your next shot flattens anyone in its way' },
+  hot:    { name: 'Hot Shot',     call: 'Hot shot!',    color: '#f0601e', who: 'self',  desc: 'Your next shot flattens skaters in its way' },
   speed:  { name: 'Turbo',        call: 'Turbo!',       color: '#ffc21a', who: 'self',  desc: 'Your skater takes off like a rocket' },
   big:    { name: 'Jumbo',        call: 'Jumbo!',       color: '#7a49c9', who: 'self',  desc: 'Your skater turns enormous' },
   double: { name: 'Double Up',    call: 'Double up!',   color: '#e0a416', who: 'self',  desc: 'Two goals for the price of one' },
@@ -1061,16 +1063,16 @@ class Sim {
     const sway = S * (.45 + charge * .6 + sp * .25 + wide * .8 + (o.one ? .55 : 0)) * (hot ? .5 : 1) * (p.has('big') ? .8 : 1);
     let tx = (at ? at.x : aim * (NET.HW - .15)) + this.gauss() * sway * (.35 + D * .075);
     let ty = at && at.y !== undefined ? clamp(at.y + this.gauss() * sway * (.45 + D * .07), .04, 1.75) : clamp(lerp(.20, .94, Math.pow(charge, .75)) + this.gauss() * .38 * (.5 + D * .05), .04, 1.75);
-    const v = hot ? 44 : (lerp(21.5, 32.5, charge) * p.c.shot * (p.has('big') ? 1.1 : 1) * (o.one ? 1.06 : 1));
+    const v = hot ? SNIPE.hotV : (lerp(21.5, 32.5, charge) * p.c.shot * (p.has('big') ? 1.1 : 1) * (o.one ? 1.06 : 1));
     const dx = tx - px, dz = gz - pz, d = hyp(dx, dz) || 1, t = d / v;
     P.owner = null; P.x = px; P.z = pz; P.y = py; P.vx = dx / d * v; P.vz = dz / d * v; P.vy = (ty - py) / t + .5 * 9.8 * t; P.passTo = null; P.lob = false; P.blk = null; P.hot = hot ? 1 : 0;
-    P.shot = { by: p, team: p.team, t: this.time, v, counted: false, c: o.one ? 0 : charge * (p.human >= 0 ? SNIPE.tip / .4 : 1), own: p.human >= 0, pw: charge, tricky: p.human < 0 ? 0 : lerp(SNIPE.quick, SNIPE.full, charge) + (this.r() < lerp(SNIPE.foolQ, SNIPE.foolF, charge) ? this.rand(.10, .20) : 0), on: Math.abs(tx) < NET.HW && ty < NET.H }; this.touch(p); p.grabCd = .35; p.charge = -1; p.oneT = false; this.roles = 0;
+    P.shot = { by: p, team: p.team, t: this.time, v, counted: false, c: o.one ? 0 : charge * (p.human >= 0 ? SNIPE.tip / .4 : 1), own: p.human >= 0, out: clamp((D - SNIPE.near) / (SNIPE.far - SNIPE.near), 0, 1), pw: charge, tricky: p.human < 0 ? 0 : lerp(SNIPE.quick, SNIPE.full, charge) + (this.r() < lerp(SNIPE.foolQ, SNIPE.foolF, charge) * (1 - .7 * clamp((D - SNIPE.near) / (SNIPE.far - SNIPE.near), 0, 1)) ? this.rand(.10, .20) : 0), on: Math.abs(tx) < NET.HW && ty < NET.H }; this.touch(p); p.grabCd = .35; p.charge = -1; p.oneT = false; this.roles = 0;
     p.act = { k: 'shot', t: 0, d: .42, c: charge }; if (hot) p.power = null; this.ev('shot', { p, v, hot, one: o.one, x: px, z: pz });
   }
   /* pointed somewhere that is not the net: clear it, or ring it round the boards */
   fire(p, charge, at, hot, o) {
-    const P = this.puck, v = hot ? 44 : lerp(20, 31, charge) * p.c.shot * (o.one ? 1.06 : 1), e = this.gauss() * .025, c = Math.cos(e), s = Math.sin(e); P.owner = null; P.vx = (at.dx * c - at.dz * s) * v; P.vz = (at.dz * c + at.dx * s) * v; P.vy = lerp(.3, 2.2, charge); P.y = Math.max(P.y, .03); P.passTo = null; P.lob = false; P.blk = null; P.hot = hot ? 1 : 0;
-    P.shot = { by: p, team: p.team, t: this.time, v, counted: false, c: charge, tricky: 0, on: false, clear: true }; this.touch(p); p.grabCd = .35; p.charge = -1; p.oneT = false; this.roles = 0; p.act = { k: 'shot', t: 0, d: .42, c: charge }; if (hot) p.power = null; this.ev('shot', { p, v, hot, one: o.one, x: P.x, z: P.z });
+    const P = this.puck, v = hot ? SNIPE.hotV : lerp(20, 31, charge) * p.c.shot * (o.one ? 1.06 : 1), e = this.gauss() * .025, c = Math.cos(e), s = Math.sin(e); P.owner = null; P.vx = (at.dx * c - at.dz * s) * v; P.vz = (at.dz * c + at.dx * s) * v; P.vy = lerp(.3, 2.2, charge); P.y = Math.max(P.y, .03); P.passTo = null; P.lob = false; P.blk = null; P.hot = hot ? 1 : 0;
+    P.shot = { by: p, team: p.team, t: this.time, v, counted: false, c: charge, tricky: 0, on: false, clear: true, out: 1 }; this.touch(p); p.grabCd = .35; p.charge = -1; p.oneT = false; this.roles = 0; p.act = { k: 'shot', t: 0, d: .42, c: charge }; if (hot) p.power = null; this.ev('shot', { p, v, hot, one: o.one, x: P.x, z: P.z });
   }
   gauss() { return (this.r() + this.r() + this.r() - 1.5) * 1.15; }
   openSide(px, pz, G) {
@@ -1508,18 +1510,18 @@ Object.assign(Sim.prototype, {
       if (!g.up || (P.last === g && g.grabCd > 0)) continue; const fx = Math.sin(g.face), fz = Math.cos(g.face), off = .10 * g.size;
       const s0 = (px - g.x) * fx + (pz - g.z) * fz - off, s1 = (P.x - g.x) * fx + (P.z - g.z) * fz - off; if (!(s0 > 0 && s1 <= 0)) continue;
       const k = s0 / (s0 - s1), x = lerp(px, P.x, k), z = lerp(pz, P.z, k), y = P.y, r = (x - g.x) * -fz + (z - g.z) * fx, S = g.g.save, w = S ? smooth(S.t / .16) : 0, s = g.size, gl = -g.hand; if (Math.abs(r) > 1.7 * s) continue;
-      const low = g.g.fly, R = .98 * s, ry = S ? clamp(S.y, .12, 1.5 * s) : 0, rr = S ? clamp(S.u, -R, R) : 0, tt = P.shot && P.shot.own ? lerp(SNIPE.wideQ, SNIPE.wideF, P.shot.pw) : 1, box = (cx, cy, hw, hh) => Math.abs(r - cx) < (hw + .06) * tt && Math.abs(y - cy) < hh + .06;
+      const low = g.g.fly, R = .98 * s, ry = S ? clamp(S.y, .12, 1.5 * s) : 0, rr = S ? clamp(S.u, -R, R) : 0, tt = P.shot && P.shot.own ? lerp(lerp(SNIPE.wideQ, SNIPE.wideF, P.shot.pw), 1, P.shot.out) : 1, box = (cx, cy, hw, hh) => Math.abs(r - cx) < (hw + .06) * tt && Math.abs(y - cy) < hh + .06;
       const gk = S && S.k === 'glove' ? w : 0, bk = S && S.k === 'block' ? w : 0; let part = '';
       if (box(lerp(gl * .50 * s, rr, gk), lerp(lerp(.76, .42, low) * s, ry, gk), .17 * s, .18 * s)) part = 'glove';
       else if (box(lerp(-gl * .50 * s, rr, bk), lerp(lerp(.68, .40, low) * s, ry, bk), .13 * s, .20 * s)) part = 'block';
       else if (box(0, lerp(.80, .62, low) * s, .27 * s, lerp(.50, .40, low) * s)) part = 'body'; else if (box(0, lerp(1.46, 1.18, low) * s, .18 * s, .2 * s)) part = 'mask';
       else if (box(S && S.k === 'legs' ? S.s * PADS.kick * s * w : 0, lerp(.34, .19, low) * s, (lerp(.34, PADS.knees, low) + (S && S.k === 'legs' ? PADS.reach * w : 0)) * s, lerp(.36, .19, low) * s) && !(low < .5 && Math.abs(r) < .06 * s && this.r() < .55)) part = 'legs';
       if (!part) continue;
-      const v = hyp(P.vx, P.vz), by = P.shot ? P.shot.by : P.last, was = P.shot;
+      const v = hyp(P.vx, P.vz), by = P.shot ? P.shot.by : P.last, was = P.shot, hot = P.hot;
       if (was && !was.counted && was.on) { was.counted = true; this.stats[was.team].sog++; by.s.sog++; this.stats[g.team].saves++; g.s.sv++; }
-      if (P.hot && !(g.grow > 1.3 && this.r() < .75)) { this.flatten(g, P.vx / v, P.vz / v, 9, by); this.ev('hit', { a: by, b: g, v: 12, x, z, down: true, hot: 1 }); if (this.r() < BURN) { P.vx *= .4; P.vz *= .4; return false; } }
+      if (hot && this.r() < SNIPE.burn * (g.grow > 1.3 ? .25 : 1) * (was ? 1 - .55 * was.out : 1)) { this.flatten(g, P.vx / v, P.vz / v, 9, by); this.ev('hit', { a: by, b: g, v: 12, x, z, down: true, hot: 1 }); P.vx *= .4; P.vz *= .4; return false; }      // now and then it goes straight through him. Otherwise he stops it and stays on his feet, but he cannot hold on to it
       P.x = g.x + fx * (off + .12) - fz * r; P.z = g.z + fz * (off + .12) + fx * r; P.shot = null; P.hot = 0; P.passTo = null; g.g.seen = null;
-      if (part === 'glove' && v < 40 && this.r() < .66) { this.take(g); g.g.hold = .001; this.ev('save', { p: g, k: 'glove', x, z, v, held: true }); return true; }
+      if (part === 'glove' && !hot && v < 40 && this.r() < .66) { this.take(g); g.g.hold = .001; this.ev('save', { p: g, k: 'glove', x, z, v, held: true }); return true; }
       const side = Math.abs(r) > .12 ? Math.sign(r) : this.r() < .5 ? 1 : -1, out = (part === 'body' ? .10 : .20) * v * this.rand(.6, 1.2) + 1.2, lat = side * this.rand(1.2, part === 'legs' ? 6.5 : 4);
       P.vx = fx * out - fz * lat; P.vz = fz * out + fx * lat; P.vy = part === 'legs' ? this.rand(0, 1) : this.rand(.5, 2.2); this.touch(g); g.grabCd = part === 'body' ? .15 : .4; this.ev('save', { p: g, k: part, x, z, v }); return true;
     }
