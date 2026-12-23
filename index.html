@@ -296,8 +296,8 @@ th{font-weight:800;color:var(--corn)}
           <tr><td>Skate</td><td>Skate</td><td>Left stick</td><td><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></td><td>Arrow keys</td></tr>
           <tr><td>Aim</td><td>Pick a target</td><td>Left stick</td><td>Move the mouse</td><td>Arrow keys</td></tr>
           <tr><td>Pass. Hold for power</td><td>Switch skater</td><td><kbd class="pb a">A</kbd></td><td><kbd>Right click</kbd></td><td><kbd>,</kbd></td></tr>
-          <tr><td>Shoot. Hold for power</td><td>Body check</td><td><kbd class="pb b">B</kbd></td><td><kbd>Left click</kbd></td><td><kbd>.</kbd></td></tr>
-          <tr><td>Spin move</td><td>Stick lift</td><td><kbd class="pb x">X</kbd></td><td><kbd>Space</kbd></td><td><kbd>/</kbd></td></tr>
+          <tr><td>Shoot. Hold for power</td><td>Body check</td><td><kbd class="pb b">B</kbd></td><td><kbd>Left click</kbd> shoots, <kbd>Space</kbd> checks</td><td><kbd>.</kbd></td></tr>
+          <tr><td>Spin move</td><td>Stick lift</td><td><kbd class="pb x">X</kbd></td><td><kbd>Space</kbd> spins, <kbd>R</kbd> lifts</td><td><kbd>/</kbd></td></tr>
           <tr><td>Trick shot</td><td>Dive</td><td><kbd class="pb y">Y</kbd></td><td><kbd>E</kbd></td><td><kbd>;</kbd></td></tr>
           <tr><td>Saucer pass, over their sticks</td><td>Poke check</td><td><kbd>RB</kbd></td><td><kbd>Q</kbd></td><td><kbd>L</kbd></td></tr>
           <tr><td>Deke</td><td></td><td>Right stick, side to side</td><td><kbd>C</kbd></td><td></td></tr>
@@ -376,6 +376,7 @@ const PERIOD = 1200;                    // twenty minutes on the board...
 const CLOCK_RATE = PERIOD / 240;        // ...that run off in four
 const POWER_TIME = 13;                  // seconds a power-up lasts
 const POWER_DROP = 0.2;                 // how often flattening somebody knocks one loose
+const FLIP = { tricky: .07, pow: .95, spread: .13 }, SPIN = { tricky: .18, aim: .8 }, SCOOP_IN = .36;   // trick shots: how much they fool the goalie, how hard and how wild they are; and how often he misses the one from behind the net
 const UP_TIME = .62, KEEPER_UP = .42;    // seconds to climb back onto the skates: a goalie is quicker about it
 const ICE_TIME = 4;                     // seconds somebody stays frozen if he does not break out
 
@@ -706,10 +707,10 @@ class Sim {
     if (this.phase === 'play' || hyp(i.mx, i.mz) > .2) { p.mx = i.mx; p.mz = i.mz; }
     if (P.passTo === p && p.up && this.phase === 'play' && hyp(i.mx, i.mz) < .15) { const m = this.meet(p, p.ai.meet || (p.ai.meet = {})); this.goTo(p, m.x, m.z, m.t > .25); }   // hands off the keys: he goes to meet the pass himself
     p.look = i.aim ? i : null; if (P.owner !== p || this.phase !== 'play' || !p.up) h.pc = -1; if (!i.pass) h.preload = false;
-    if (this.phase === 'faceoff') { p.mx = p.mz = 0; if (p.slot === 1 && (down('shoot') || down('pass') || down('deke'))) { if (this.pt < 0) this.pt < -.05 && (h.early = .35); else if (this.draw[p.team] > 8) this.draw[p.team] = Math.max(.26, this.pt + (h.early || 0)); } }
+    if (this.phase === 'faceoff') { p.mx = p.mz = 0; if (p.slot === 1 && (down('shoot') || down('pass') || down('deke') || down('hit'))) { if (this.pt < 0) this.pt < -.05 && (h.early = .35); else if (this.draw[p.team] > 8) this.draw[p.team] = Math.max(.26, this.pt + (h.early || 0)); } }
     else if (this.phase === 'play') {
       h.early = 0;
-      if (p.state === 'frozen') { if (down('shoot') || down('pass') || down('deke') || down('trick')) { p.t += .3; this.ev('mash', { p }); } }
+      if (p.state === 'frozen') { if (down('shoot') || down('pass') || down('deke') || down('trick') || down('hit') || down('lift')) { p.t += .3; this.ev('mash', { p }); } }
       else if (!p.up) { if (down('pass')) this.switchTo(h, i); }
       else if (P.owner === p) {
         /* carrying: pass, shoot (hold for power), deke, trick */
@@ -724,7 +725,7 @@ class Sim {
           if (h.plob ? i.lob : i.pass) h.pc = Math.min(1, h.pc + dt / PASS_HOLD);
           else { const c = h.pc, d = h.pdir, m = this.locked(h, i); h.pc = -1; if (m) this.pass(p, m, h.plob, c); else this.passStick(p, !i.aim && hyp(i.mx, i.mz) <= .25 && d && this.time - d.t < .25 ? Object.assign({}, i, { mx: d.mx, mz: d.mz }) : i, h.plob, c); }   // stick and button let go together still counts as aimed
         }
-        if (down('deke')) this.spinMove(p, i.mx, i.mz);
+        if (down('deke') || down('hit')) this.spinMove(p, i.mx, i.mz);
         if (down('juke')) this.deke(p, i.mx, i.mz);
         if (down('trick')) { const w = this.where(p, i); this.trick(p, w && typeof w === 'object' ? (w.x === undefined ? null : clamp(w.x / (NET.HW - .15), -1, 1)) : w); }
       } else if (i.claim && this.early(h, i, q)) {
@@ -732,11 +733,11 @@ class Sim {
       } else {
         if (P.passTo === p) { if (i.shoot || (i.rs && i.rsy * -this.dir[p.team] !== 0)) p.oneT = true; if (down('pass')) { p.oneT = false; h.preload = true; } }
         else {
-          if (down('shoot')) { const f = i.aim && this.under(i, this.foes(p), 1.3); if (f && hyp(f.x - p.x, f.z - p.z) < 5) this.check(p, f.x + f.vx * .2 - p.x, f.z + f.vz * .2 - p.z); else this.check(p, i.mx, i.mz); }   // point at somebody to go for him
+          if (down(i.sep ? 'hit' : 'shoot')) { const f = i.aim && this.under(i, this.foes(p), 1.3); if (f && hyp(f.x - p.x, f.z - p.z) < 5) this.check(p, f.x + f.vx * .2 - p.x, f.z + f.vz * .2 - p.z); else this.check(p, i.mx, i.mz); }   // point at somebody to go for him
           if (i.rs && !q.rs) { this.check(p, i.rsx, i.rsy); h.used = true; }
           if (down('pass')) this.switchTo(h, i);
         }
-        if (down('deke')) this.lift(p); else if (down('lob') || down('juke')) this.poke(p);
+        if (down(i.sep ? 'lift' : 'deke')) this.lift(p); else if (down('lob') || down('juke')) this.poke(p);
         if (down('trick')) this.dive(p);
       }
     }
@@ -856,7 +857,7 @@ class Sim {
       if (!mine && this.phase === 'play') { const dx = P.x - p.x, dz = P.z - p.z, d = hyp(dx, dz) || 1; if (d < 9 && (dx * gx + dz * gz) / d < -1.5) want = Math.atan2(dx, dz); }
     } else if (!mine) want = Math.atan2(P.x - p.x, P.z - p.z);
     if (p.act && p.act.k === 'lift' && p.act.q) want = Math.atan2(p.act.q.x - p.x, p.act.q.z - p.z);
-    if (p.act && p.act.k === 'spin') p.face += dt * TAU / .5 * p.act.s;
+    if (p.act && p.act.k === 'spin') p.face += dt * TAU / p.act.d * p.act.s;
     else p.face = turnTo(p.face, want, (lunge ? 16 : 10.5) * dt);
     if (p.charge >= 0) p.charge = Math.min(1, p.charge + dt / .72);
     p.stride += dt * (1.6 + v * .92) * (m > .1 ? 1 : .15); p.dribble += dt * (5 + v * .55);
@@ -1056,11 +1057,11 @@ class Sim {
     const wide = clamp(1 - Math.abs(gz - pz) / (D || 1), 0, 1);
     const sway = S * (.45 + charge * .6 + sp * .25 + wide * .8 + (o.one ? .55 : 0)) * (hot ? .5 : 1) * (p.has('big') ? .8 : 1);
     let tx = (at ? at.x : aim * (NET.HW - .15)) + this.gauss() * sway * (.35 + D * .075);
-    let ty = o.high ? this.rand(.75, 1.1) : at && at.y !== undefined ? clamp(at.y + this.gauss() * sway * (.45 + D * .07), .04, 1.75) : clamp(lerp(.20, .94, Math.pow(charge, .75)) + this.gauss() * .38 * (.5 + D * .05), .04, 1.75);
+    let ty = o.high ? this.rand(.75 - (o.spread || 0), 1.1 + (o.spread || 0)) : at && at.y !== undefined ? clamp(at.y + this.gauss() * sway * (.45 + D * .07), .04, 1.75) : clamp(lerp(.20, .94, Math.pow(charge, .75)) + this.gauss() * .38 * (.5 + D * .05), .04, 1.75);
     const v = hot ? 44 : (lerp(21.5, 32.5, charge) * p.c.shot * (p.has('big') ? 1.1 : 1) * (o.one ? 1.06 : 1)) * (o.pow || 1);
     const dx = tx - px, dz = gz - pz, d = hyp(dx, dz) || 1, t = d / v;
     P.owner = null; P.x = px; P.z = pz; P.y = py; P.vx = dx / d * v; P.vz = dz / d * v; P.vy = (ty - py) / t + .5 * 9.8 * t; P.passTo = null; P.lob = false; P.blk = null; P.hot = hot ? 1 : 0;
-    P.shot = { by: p, team: p.team, t: this.time, v, counted: false, c: o.one ? 0 : charge, tricky: o.tricky || 0, on: Math.abs(tx) < NET.HW && ty < NET.H }; this.touch(p); p.grabCd = .35; p.charge = -1; p.oneT = false; this.roles = 0;
+    P.shot = { by: p, team: p.team, t: this.time, v, counted: false, c: o.one ? 0 : charge, tricky: o.tricky || 0, beat: !!o.beat && this.r() < o.beat / this.net[1 - p.team], on: Math.abs(tx) < NET.HW && ty < NET.H }; this.touch(p); p.grabCd = .35; p.charge = -1; p.oneT = false; this.roles = 0;
     p.act = o.keep ? p.act : { k: 'shot', t: 0, d: .42, c: charge }; this.ev('shot', { p, v, hot, one: o.one, x: px, z: pz });
   }
   /* pointed somewhere that is not the net: clear it, or ring it round the boards */
@@ -1075,17 +1076,18 @@ class Sim {
   }
   trick(p, aim) {
     const P = this.puck; if (P.owner !== p || !p.up || (p.act && p.act.k !== 'deke')) return; const a = this.dir[p.team], q = p.z * a, near = hyp(p.x, q - RINK.GL), side = Math.sign(p.x) || 1;
-    if (q > RINK.GL - 1.0 && near < 3.4) p.act = { k: 'scoop', t: 0, d: .62, s: side };                          // behind or beside the net: carry it on the blade, tuck it top corner
-    else if (near < 8 && Math.abs(p.vx) > 3.6) p.act = { k: 'spin', t: 0, d: .5, s: Math.sign(p.vx) * a > 0 ? -1 : 1, aim: -Math.sign(p.vx) || 1 };   // cutting across: spin and shoot
-    else if (near < 12) p.act = { k: 'flip', t: 0, d: .66, aim };                                                 // out front: pop it up and bat it
+    if (q > RINK.GL - 1.0 && near < 3.4) p.act = { k: 'scoop', t: 0, d: .92, s: side };                          // behind or beside the net: carry it on the blade, tuck it top corner
+    else if (near < 8 && Math.abs(p.vx) > 3.6) p.act = { k: 'spin', t: 0, d: .74, s: Math.sign(p.vx) * a > 0 ? -1 : 1, aim: -Math.sign(p.vx) || 1 };   // cutting across: spin and shoot
+    else if (near < 12) p.act = { k: 'flip', t: 0, d: .98, aim };                                                 // out front: pop it up and bat it
     else { this.deke(p, 0, 0); return; }
     p.charge = -1; this.ev('trick', { p, k: p.act.k });
   }
   tricks(p) {
     const A = p.act, P = this.puck; if (!A || P.owner !== p) return; const a = this.dir[p.team], gz = a * RINK.GL;
-    if (A.k === 'scoop') { P.y = clamp(A.t / .3, 0, 1) * .95; if (A.t > .42 && !A.done) { A.done = 1; const s = Math.sign(p.x) || A.s; this.shoot(p, .1, s * .45, { x: s * (NET.HW + .32), z: gz - a * .42, y: .92, high: 1, pow: .55, tricky: .16, keep: 1 }); } }
-    if (A.k === 'flip') { const k = clamp((A.t - .12) / .38, 0, 1); P.y = Math.sin(k * Math.PI * .8) * 1.15; if (A.t > .48 && !A.done) { A.done = 1; this.shoot(p, .75, A.aim, { y: P.y, high: 1, tricky: .10, keep: 1 }); } }
-    if (A.k === 'spin' && !A.move) { p.dekeT = Math.max(p.dekeT, .15); if (A.t > .44 && !A.done) { A.done = 1; this.shoot(p, .45, A.aim * .9, { tricky: .11 }); } }
+    /* each takes about three quarters of a second, plenty of time to be flattened, and then has to beat the goalie */
+    if (A.k === 'scoop') { P.y = clamp(A.t / .42, 0, 1) * .95; if (A.t > .64 && !A.done) { A.done = 1; const s = Math.sign(p.x) || A.s; this.shoot(p, .1, s * .45, { x: s * (NET.HW + .32), z: gz - a * .42, y: .92, high: 1, pow: .55, tricky: .16, keep: 1, beat: SCOOP_IN }); } }
+    if (A.k === 'flip') { const k = clamp((A.t - .16) / .60, 0, 1); P.y = Math.sin(k * Math.PI * .8) * 1.15; if (A.t > .74 && !A.done) { A.done = 1; this.shoot(p, .75, A.aim, { y: P.y, high: 1, tricky: FLIP.tricky, pow: FLIP.pow, spread: FLIP.spread, keep: 1 }); } }
+    if (A.k === 'spin' && !A.move) { if (A.t < .3) p.dekeT = Math.max(p.dekeT, .15); if (A.t > .66 && !A.done) { A.done = 1; this.shoot(p, .5, A.aim * SPIN.aim, { tricky: SPIN.tricky, high: 1, spread: .1 }); } }
   }
   /* how clear is the line between two points? 0 blocked .. 1 wide open */
   lane(ax, az, bx, bz, team) {
@@ -1227,7 +1229,7 @@ class Sim {
     const g = this.goalies[1 - o.team], P = this.puck; if (!g.up) return; const s = g.size, d = hyp(P.x - g.x, P.z - g.z);
     if (d < .46 * s && P.y < .9 * s) { const dx = P.x - g.x, dz = P.z - g.z; this.stats[g.team].saves++; g.s.sv++; this.stats[o.team].sog++; o.s.sog++; this.loose(o, dx / (d || 1) * 4 + this.rand(-3, 3), dz / (d || 1) * 4); o.grabCd = .4; this.ev('save', { p: g, k: 'pads', x: P.x, z: P.z, v: 6 }); }
     /* and he will jab at it if you dawdle */
-    else if (d < 1.15 * s && this.r() < .010 * this.net[g.team] && o.dekeT <= 0) { this.loose(o, this.rand(-4, 4), this.dir[g.team] * 5); g.act = { k: 'poke', t: 0, d: .3 }; this.ev('stick', { x: P.x, z: P.z }); }
+    else if (d < 1.15 * s && !(o.act && o.act.k === 'scoop') && this.r() < .010 * this.net[g.team] && o.dekeT <= 0) { this.loose(o, this.rand(-4, 4), this.dir[g.team] * 5); g.act = { k: 'poke', t: 0, d: .3 }; this.ev('stick', { x: P.x, z: P.z }); }
   }
   /* sticks tangle: standing next to the carrier slowly wins you the puck */
   strip(o, dt) {
@@ -1280,9 +1282,10 @@ class Sim {
     this.ev('power', { p, k, on, x: p.x, z: p.z });
   }
 }
-/* aim: is a mouse doing the aiming? ax, az: the spot on the ice under it; kx, kz: how that spot slides for every metre of height;
+/* sep: this device has a button of its own for hits (which is the spin move with the puck) and another for lifting sticks.
+   Controllers and touch use the shoot and deke buttons for those. aim: is a mouse doing the aiming? ax, az: the spot on the ice under it; kx, kz: how that spot slides for every metre of height;
    net: which goal mouth it is over (-1, 1 or 0 for neither), and nx, ny where in it */
-function blankInput() { return { mx: 0, mz: 0, shoot: false, pass: false, deke: false, trick: false, lob: false, juke: false, rs: false, rsx: 0, rsy: 0, aim: false, ax: 0, az: 0, kx: 0, kz: 0, net: 0, nx: 0, ny: 0, travel: 0, claim: false }; }
+function blankInput() { return { mx: 0, mz: 0, shoot: false, pass: false, deke: false, trick: false, lob: false, juke: false, hit: false, lift: false, sep: false, rs: false, rsx: 0, rsy: 0, aim: false, ax: 0, az: 0, kx: 0, kz: 0, net: 0, nx: 0, ny: 0, travel: 0, claim: false }; }
 </script>
 <script>
 /* ============================================================
@@ -1517,7 +1520,7 @@ Object.assign(Sim.prototype, {
   saves(px, pz) {
     const P = this.puck; if (hyp(P.vx, P.vz) < 3) return false;
     for (const g of this.goalies) {
-      if (!g.up || (P.last === g && g.grabCd > 0)) continue; const fx = Math.sin(g.face), fz = Math.cos(g.face), off = .10 * g.size;
+      if (!g.up || (P.last === g && g.grabCd > 0) || (P.shot && P.shot.beat)) continue; const fx = Math.sin(g.face), fz = Math.cos(g.face), off = .10 * g.size;
       const s0 = (px - g.x) * fx + (pz - g.z) * fz - off, s1 = (P.x - g.x) * fx + (P.z - g.z) * fz - off; if (!(s0 > 0 && s1 <= 0)) continue;
       const k = s0 / (s0 - s1), x = lerp(px, P.x, k), z = lerp(pz, P.z, k), y = P.y, r = (x - g.x) * -fz + (z - g.z) * fx, S = g.g.save, w = S ? smooth(S.t / .16) : 0, s = g.size, gl = -g.hand; if (Math.abs(r) > 1.7 * s) continue;
       const low = g.g.fly, R = .98 * s, ry = S ? clamp(S.y, .12, 1.5 * s) : 0, rr = S ? clamp(S.u, -R, R) : 0, box = (cx, cy, hw, hh) => Math.abs(r - cx) < hw + .06 && Math.abs(y - cy) < hh + .06;
@@ -1547,8 +1550,8 @@ Object.assign(Sim.prototype, {
    Your own skater answers your hands at once, and is nudged back
    into line whenever the host sees it differently.
    ============================================================ */
-const WIRE = 2;                                       // both sides must speak the same version
-const W_STATE = ['play', 'down', 'getup', 'climb', 'frozen'], W_PHASE = ['faceoff', 'play', 'goal', 'horn', 'over'], W_KEYS = ['shoot', 'pass', 'deke', 'trick', 'lob', 'juke'];
+const WIRE = 3;                                       // both sides must speak the same version
+const W_STATE = ['play', 'down', 'getup', 'climb', 'frozen'], W_PHASE = ['faceoff', 'play', 'goal', 'horn', 'over'], W_KEYS = ['shoot', 'pass', 'deke', 'trick', 'lob', 'juke', 'hit', 'lift'];
 const W_ACT = ['', 'pass', 'shot', 'check', 'poke', 'lift', 'lifted', 'deke', 'spin', 'dive', 'scoop', 'flip'], W_SAVE = ['', 'body', 'legs', 'glove', 'block'];
 /* what a guest needs to hear about. The rest is decoration his own machine can make up */
 const W_EVENTS = new Set('pass shot take stick board post save block bump spin lift lifted lunge miss deke hit over land slip spawn power thaw shatter mash fade drop switch trick climb goal horn lastmin lineup restart period gameover fell'.split(' '));
@@ -1597,7 +1600,7 @@ class Remote {
       const e = this.q[0], k = W_KEYS[Math.abs(e.c) - 1]; if (!k) { this.q.shift(); continue; } let due = Math.min(e.t + this.off + 4, now + 120); const D = this.at[k]; if (e.c < 0 && D) { due = Math.max(due, D.real + clamp(e.t - D.t, 0, 4000)); if (this.fresh.has(k)) break; }
       if (now < due) break; this.q.shift(); if (e.c > 0) { this.held[k] = true; this.at[k] = { real: now, t: e.t }; this.fresh.add(k); this.own = e.own; } else this.held[k] = false;
     }
-    if (gone || !a) { this.held = {}; return; } o.mx = clamp(num(a[0]) / 100, -1, 1); o.mz = clamp(num(a[1]) / 100, -1, 1); const l = hyp(o.mx, o.mz); if (l > 1) { o.mx /= l; o.mz /= l; } for (const k of W_KEYS) o[k] = !!this.held[k]; o.claim = !!this.own;
+    if (gone || !a) { this.held = {}; return; } o.mx = clamp(num(a[0]) / 100, -1, 1); o.mz = clamp(num(a[1]) / 100, -1, 1); const l = hyp(o.mx, o.mz); if (l > 1) { o.mx /= l; o.mz /= l; } for (const k of W_KEYS) o[k] = !!this.held[k]; o.sep = !!(a[2] & 4); o.claim = !!this.own;
     if (a[2] & 1) { o.aim = true; o.ax = clamp(num(a[3]) / 100, -60, 60); o.az = clamp(num(a[4]) / 100, -60, 60); o.kx = clamp(num(a[5]) / 100, -9, 9); o.kz = clamp(num(a[6]) / 100, -9, 9); o.net = Math.sign(num(a[7])); o.nx = clamp(num(a[8]) / 100, -NET.HW, NET.HW); o.ny = clamp(num(a[9]) / 100, 0, NET.H); o.travel = num(a[10]); }
     if (a[2] & 2) { o.rs = true; o.rsx = clamp(num(a[11]) / 100, -1, 1); o.rsy = clamp(num(a[12]) / 100, -1, 1); }
   }
@@ -1609,7 +1612,7 @@ class Hands {
   constructor() { this.n = 0; this.ev = []; this.was = {}; }
   pack(i, now, own) {
     for (let k = 0; k < W_KEYS.length; k++) { const K = W_KEYS[k], on = !!i[K]; if (on !== !!this.was[K]) { this.was[K] = on; this.ev.push([++this.n, on ? k + 1 : -k - 1, Math.round(now), own ? 1 : 0]); } } if (this.ev.length > 14) this.ev.splice(0, this.ev.length - 14);
-    const a = [c2(i.mx), c2(i.mz), (i.aim ? 1 : 0) | (i.rs ? 2 : 0)]; if (i.aim || i.rs) a.push(c2(i.ax), c2(i.az), c2(i.kx), c2(i.kz), i.net, c2(i.nx), c2(i.ny), Math.round(i.travel || 0)); if (i.rs) a.push(c2(i.rsx), c2(i.rsy));
+    const a = [c2(i.mx), c2(i.mz), (i.aim ? 1 : 0) | (i.rs ? 2 : 0) | (i.sep ? 4 : 0)]; if (i.aim || i.rs) a.push(c2(i.ax), c2(i.az), c2(i.kx), c2(i.kz), i.net, c2(i.nx), c2(i.ny), Math.round(i.travel || 0)); if (i.rs) a.push(c2(i.rsx), c2(i.rsy));
     return { ct: Math.round(now), in: a, ev: this.ev.slice() };
   }
 }
@@ -2273,7 +2276,7 @@ function poseSkater(p, an, sim, al, dt, clock) {
 
   /* stick: decide where the blade and top hand want to be, then ease there */
   let B, T, one = 0, rate = 17; const sway = Math.sin(p.stride);
-  if (mine || (k === 'flip' || k === 'scoop') && at < .5) { const px = lerp(P.ox, P.x, al) - x, pz = lerp(P.oz, P.z, al) - z; let lx = (px * L[0] + pz * L[2]) / s, lz = (px * F[0] + pz * F[2]) / s; const d = hyp(lx, lz); if (d > 1.3) { lx *= 1.3 / d; lz *= 1.3 / d; } B = [lx, .02 + P.y / s, lz - .06]; T = [-b * .10 + lx * .12, .76, .26]; rate = 40; }
+  if (mine || (k === 'flip' || k === 'scoop') && at < .76) { const px = lerp(P.ox, P.x, al) - x, pz = lerp(P.oz, P.z, al) - z; let lx = (px * L[0] + pz * L[2]) / s, lz = (px * F[0] + pz * F[2]) / s; const d = hyp(lx, lz); if (d > 1.3) { lx *= 1.3 / d; lz *= 1.3 / d; } B = [lx, .02 + P.y / s, lz - .06]; T = [-b * .10 + lx * .12, .76, .26]; rate = 40; }
   else if (go && sp > .5) { B = [b * (.52 + sway * .10), .10, .70]; T = [-b * .02, .74, .22]; }
   else { B = [b * .34, .02, .92]; T = [-b * .10, .74, .28]; }
   if (p.charge >= 0) { const w = smooth(p.charge * 2.4); B = V3.lerp(mine ? B : [b * .5, .02, .6], [b * .80, 1.02, -.52], w); T = V3.lerp(T, [b * .10, .96, .30], w); rate = 30; }
@@ -2283,7 +2286,7 @@ function poseSkater(p, an, sim, al, dt, clock) {
   if (k === 'lift') { const q = smooth(at / .13) * (1 - smooth((at - .26) / .14)); B = [b * lerp(.30, .02, q), lerp(.03, .98, q), lerp(1.05, 1.22, q)]; T = [-b * .02, lerp(.74, .70, q), .44]; rate = 40; }
   if (k === 'lifted') { const q = smooth(at / .10) * (1 - smooth((at - .34) / .18)); B = V3.lerp(B, [b * .74, 1.42, .50], q); T = V3.lerp(T, [-b * .06, .96, .30], q); rate = 42; }
   if (k === 'check') { B = [b * .58, .92, .44]; T = [-b * .44, .98, .44]; rate = 32; }
-  if (k === 'flip' && at > .40) { const q = smooth((at - .40) / .16); B = V3.lerp([b * .70, 1.25, .10], [-b * .25, 1.0, 1.0], q); T = [-b * .10, .92, .34]; rate = 46; }
+  if (k === 'flip' && at > .62) { const q = smooth((at - .62) / .20); B = V3.lerp([b * .70, 1.25, .10], [-b * .25, 1.0, 1.0], q); T = [-b * .10, .92, .34]; rate = 46; }
   if (k === 'dive') { B = [b * .25, .02, 1.75]; T = [b * .16, .16, .86]; one = 1; rate = 30; }
   if (cel) { const u = .5 + .5 * Math.sin(clock * 9 + p.slot * 2); B = [b * .62, 2.15 + u * .16, .10]; T = [b * .42, 1.12 + u * .13, .12]; one = 2; rate = 13; }
   if (sad) { B = [b * .30, .02, .70]; T = [-b * .02, .70, .30]; rate = 6; }
@@ -2822,11 +2825,12 @@ class Party {
    Every device ends up as the same small record the match reads.
    ============================================================ */
 const KEYS = {
-  solo: { up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'], pass: ['KeyJ', 'KeyZ'], shoot: ['KeyK', 'KeyX'], deke: ['Space', 'KeyL'], trick: ['KeyE', 'KeyI', 'KeyV'], lob: ['KeyQ', 'KeyU'], juke: ['KeyC'] },
-  left: { up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'], pass: ['KeyF'], shoot: ['KeyG'], deke: ['Space', 'KeyH'], trick: ['KeyE', 'KeyT'], lob: ['KeyQ', 'KeyR'], juke: ['KeyC'] },
+  solo: { up: ['KeyW', 'ArrowUp'], down: ['KeyS', 'ArrowDown'], left: ['KeyA', 'ArrowLeft'], right: ['KeyD', 'ArrowRight'], pass: ['KeyJ', 'KeyZ'], shoot: ['KeyK', 'KeyX'], hit: ['Space', 'KeyL'], lift: ['KeyR'], trick: ['KeyE', 'KeyI', 'KeyV'], lob: ['KeyQ', 'KeyU'], juke: ['KeyC'] },
+  left: { up: ['KeyW'], down: ['KeyS'], left: ['KeyA'], right: ['KeyD'], pass: ['KeyF'], shoot: ['KeyG'], hit: ['Space', 'KeyH'], lift: ['KeyR'], trick: ['KeyE', 'KeyT'], lob: ['KeyQ'], juke: ['KeyC'] },
   right: { up: ['ArrowUp'], down: ['ArrowDown'], left: ['ArrowLeft'], right: ['ArrowRight'], pass: ['Comma', 'Numpad1'], shoot: ['Period', 'Numpad2'], deke: ['Slash', 'Numpad3'], trick: ['Semicolon', 'Quote', 'Numpad5'], lob: ['KeyL', 'Numpad0'], juke: [] }
 };
-const PROMPT = { mouse: ['Right click', 'Left click', 'Space', 'E'], solo: ['J', 'K', 'L', 'I'], left: ['F', 'G', 'H', 'T'], right: [',', '.', '/', ';'], pad: ['A', 'B', 'X', 'Y'] };
+/* pass, shoot, spin move, trick shot, and then what checks and what lifts a stick */
+const PROMPT = { mouse: ['Right click', 'Left click', 'Space', 'E', 'Space', 'R'], solo: ['J', 'K', 'Space', 'E', 'Space', 'R'], left: ['F', 'G', 'Space', 'E', 'Space', 'R'], right: [',', '.', '/', ';', '.', '/'], pad: ['A', 'B', 'X', 'Y', 'B', 'X'] };
 /* Xbox pads: A pass, B shoot, X spin move, Y trick shot, right stick for skill-stick shots, dekes and hits.
    Nearly every browser hands them over in the standard order. Some on Linux and Mac keep the driver's own, with triggers and d-pad as axes */
 const isXbox = p => /xbox|x-box|xinput|045e/i.test(p.id), padName = p => (isXbox(p) ? 'Xbox controller' : /054c|dualshock|dualsense|playstation/i.test(p.id) ? 'PlayStation controller' : 'Controller');
@@ -2863,10 +2867,10 @@ class Input {
   prompts(dev) { return dev.startsWith('pad') ? PROMPT.pad : this.mousing(dev) ? PROMPT.mouse : PROMPT[this.keymap(dev)]; }
   /* a click or key can come and go between two pictures: it counts until the match has seen it once */
   read(dev, o) {
-    o.mx = o.mz = 0; o.rs = false; o.rsx = o.rsy = 0; o.shoot = o.pass = o.deke = o.trick = o.lob = o.juke = o.aim = false;
+    o.mx = o.mz = 0; o.rs = false; o.rsx = o.rsy = 0; o.shoot = o.pass = o.deke = o.trick = o.lob = o.juke = o.hit = o.lift = o.sep = o.aim = false;
     if (dev === 'touch') { const t = this.t; o.mx = t.mx; o.mz = t.mz; for (const k of ['shoot', 'pass', 'deke', 'trick']) o[k] = t[k] || this.tap.has('t' + k); }
     else if (dev.startsWith('pad')) { const p = this.pads.find(q => 'pad' + q.index === dev); if (!p) return; const V = padView(p), b = V.b, dz = (x, y) => { const l = hyp(x, y); if (l < .2) return [0, 0]; const k = Math.min(1, (l - .2) / .7) / l; return [x * k, y * k]; }; [o.mx, o.mz] = dz(V.x, V.y); if (b(12)) o.mz = -1; if (b(13)) o.mz = 1; if (b(14)) o.mx = -1; if (b(15)) o.mx = 1; const rx = V.rx, ry = V.ry; if (hyp(rx, ry) > .5) { o.rs = true; o.rsx = rx; o.rsy = ry; } o.pass = b(0) || b(7); o.shoot = b(1); o.deke = b(2) || b(4); o.trick = b(3); o.lob = b(5); }
-    else { const m = KEYS[this.keymap(dev)], h = k => m[k].some(c => this.k.has(c) || this.tap.has(c)); o.mx = (h('right') ? 1 : 0) - (h('left') ? 1 : 0); o.mz = (h('down') ? 1 : 0) - (h('up') ? 1 : 0); for (const k of ['pass', 'shoot', 'deke', 'trick', 'lob', 'juke']) o[k] = h(k); if (dev === 'kb') { for (const k of ['shoot', 'pass']) o[k] = o[k] || this.mouse[k] || this.tap.has(k); if (this.aimBy === 'mouse' && this.at) { o.aim = true; o.travel = this.mouse.travel; Object.assign(o, this.at); } } }
+    else { const m = KEYS[this.keymap(dev)], h = k => !!m[k] && m[k].some(c => this.k.has(c) || this.tap.has(c)); o.mx = (h('right') ? 1 : 0) - (h('left') ? 1 : 0); o.mz = (h('down') ? 1 : 0) - (h('up') ? 1 : 0); for (const k of ['pass', 'shoot', 'deke', 'trick', 'lob', 'juke', 'hit', 'lift']) o[k] = h(k); if (dev === 'kb') { o.sep = true; for (const k of ['shoot', 'pass']) o[k] = o[k] || this.mouse[k] || this.tap.has(k); if (this.aimBy === 'mouse' && this.at) { o.aim = true; o.travel = this.mouse.travel; Object.assign(o, this.at); } } }
     const l = hyp(o.mx, o.mz); if (l > 1) { o.mx /= l; o.mz /= l; }
   }
   rumble(dev, k) { if (!dev.startsWith('pad')) return; const p = this.pads.find(q => 'pad' + q.index === dev); try { p && p.vibrationActuator && p.vibrationActuator.playEffect('dual-rumble', { duration: 90 + k * 160, strongMagnitude: k, weakMagnitude: k * .6 }).catch(() => {}); } catch (e) { /* no motor */ } }
@@ -2980,7 +2984,7 @@ class UI {
   hintClear(sim, show, w, h) { const el = $('hint'), M = this.g.input.mouse, n = show.R.project([0, .6, RINK.GL], w, h), y = h - 74; el.classList.toggle('gone', n[2] > 0 && n[1] > y - 40 && n[1] < h + 30 || (this.ms && M.y > y - 26 && Math.abs(M.x - w / 2) < 360)); }
   hint(sim) {
     const el = $('hint'), m = this.g.local; if (!m || !m.sk || !this.g.set.hints || m.dev === 'touch' || sim.phase === 'over') { el.hidden = true; if (m && m.dev === 'touch') this.touchLabels(sim, m); return; } el.hidden = false; const p = m.sk, P = sim.puck, k = this.g.input.prompts(m.dev), mode = sim.phase === 'faceoff' ? 'draw' : p.state === 'frozen' ? 'ice' : P.owner === p ? 'off' : P.passTo === p ? 'recv' : 'def', key = mode + k.join(); if (this.hintKey === key) return; this.hintKey = key;
-    const L = { draw: [[k[1], 'Hit it when the puck drops']], ice: [[k[1], 'Mash to break out']], off: [[k[0], 'Pass'], [k[1], 'Shoot'], [k[2], 'Spin move'], [k[3], 'Trick shot']], recv: [[k[1], 'Hold for a one-timer']], def: [[k[0], 'Switch skater'], [k[1], 'Check'], [k[2], 'Stick lift'], [k[3], 'Dive']] }[mode]; if (k === PROMPT.mouse && L.length > 1) L.unshift(L.splice(1, 1)[0]); el.innerHTML = (mode === 'off' ? '<span class="tip">Hold to shoot or pass harder</span>' : '') + L.map(([a, b]) => `<span>${this.cap(a, k === PROMPT.pad)} ${b}</span>`).join('');
+    const L = { draw: [[k[1], 'Hit it when the puck drops']], ice: [[k[4], 'Mash to break out']], off: [[k[0], 'Pass'], [k[1], 'Shoot'], [k[2], 'Spin move'], [k[3], 'Trick shot']], recv: [[k[1], 'Hold for a one-timer']], def: [[k[0], 'Switch skater'], [k[4], 'Check'], [k[5], 'Stick lift'], [k[3], 'Dive']] }[mode]; if (k === PROMPT.mouse && L.length > 1) L.unshift(L.splice(1, 1)[0]); el.innerHTML = (mode === 'off' ? '<span class="tip">Hold to shoot or pass harder</span>' : '') + L.map(([a, b]) => `<span>${this.cap(a, k === PROMPT.pad)} ${b}</span>`).join('');
   }
   touchLabels(sim, m) { const off = sim.puck.owner === m.sk || sim.puck.passTo === m.sk; if (this.tl === off) return; this.tl = off; const L = off ? ['Trick', 'Spin', 'Shoot', 'Pass'] : ['Dive', 'Lift', 'Check', 'Switch']; [...$('pads').children].forEach((b, i) => (b.textContent = L[i])); }
 
