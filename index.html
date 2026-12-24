@@ -348,7 +348,8 @@ th{font-weight:800;color:var(--corn)}
 /* ============================================================
    BARN BURNER  -  3-on-3 no-rules hockey
    Everything is written from scratch: renderer, models, physics,
-   AI, animation, sound. No libraries and no asset files.
+   AI, animation. No libraries. Recorded sound and music come from the
+   audio folder; without it the game makes its own.
 
    World axes: +x is screen right, +y is up, +z points at the
    camera. The far net is at z = -GL, the near net at z = +GL.
@@ -2637,33 +2638,42 @@ class Show {
 </script>
 <script>
 /* ============================================================
-   SOUND - all synthesised: skates, puck, hits, horn, cowbells,
-   a banjo tune, and a PA announcer using the browser's voice.
+   SOUND - recorded effects, crowd, music, a moo for a goal horn and
+   a PA announcer, from the audio folder beside this page. Where that
+   folder is missing, everything is synthesised here instead: skates,
+   puck, hits, horn, cowbells, a banjo tune and the browser's voice.
    ============================================================ */
 /* one slider each, 0 to 100. Half way is the mix as it was balanced, and half way on the master is a comfortable room level */
-const VOLS = { master: 'Master volume', fx: 'Sound effects', crowd: 'Crowd', horn: 'Goal horn', music: 'Banjo music', voice: 'Announcer' };
+const VOLS = { master: 'Master volume', fx: 'Sound effects', crowd: 'Crowd', horn: 'Moo horn', music: 'Music', voice: 'Announcer' };
+/* how loud things sit against each other, with every slider half way */
+const MIX = { menu: .5, game: .36, voice: 1, moo: 1, skate: .015 };
+const GAME_TUNES = ['game1', 'game2', 'final'], pans = x => clamp((x || 0) / RINK.W, -1, 1) * .4;
 class Sound {
-  constructor() { this.ctx = null; this.vol = {}; for (const k in VOLS) this.vol[k] = 50; this.muted = false; this.quiet = false; this.last = {}; }
+  constructor() { this.ctx = null; this.vol = {}; for (const k in VOLS) this.vol[k] = 50; this.muted = false; this.quiet = false; this.last = {}; this.packs = {}; this.lost = {}; this.kit = {}; this.full = false; this.reel = {}; this.takes = {}; this.voices = 0; this.after = 0; }
   /* browsers only allow sound after a click or key press */
   wake() {
-    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; } const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
-    const c = this.ctx = new AC(), g = v => { const n = c.createGain(); n.gain.value = v; return n; }; this.out = c.createDynamicsCompressor(); this.out.threshold.value = -16; this.out.ratio.value = 5; this.master = g(.9); this.lim = c.createDynamicsCompressor(); this.lim.threshold.value = -5; this.lim.knee.value = 3; this.lim.ratio.value = 20; this.lim.attack.value = .001; this.lim.release.value = .09; this.trim = g(.86); this.out.connect(this.master); this.master.connect(this.lim); this.lim.connect(this.trim); this.trim.connect(c.destination); this.sfx = g(1); this.mus = g(0); this.fans = g(1); this.horns = g(1); for (const b of [this.sfx, this.mus, this.fans, this.horns]) b.connect(this.out); this.crowd = g(0); this.crowd.connect(this.fans);
+    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); if (!this.full) this.load(); return; } const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    const c = this.ctx = new AC(), g = v => { const n = c.createGain(); n.gain.value = v; return n; }; this.out = c.createDynamicsCompressor(); this.out.threshold.value = -16; this.out.ratio.value = 5; this.master = g(.9); this.lim = c.createDynamicsCompressor(); this.lim.threshold.value = -5; this.lim.knee.value = 3; this.lim.ratio.value = 20; this.lim.attack.value = .001; this.lim.release.value = .09; this.trim = g(.86); this.out.connect(this.master); this.master.connect(this.lim); this.lim.connect(this.trim); this.trim.connect(c.destination); this.sfx = g(1); this.mus = g(0); this.fans = g(1); this.horns = g(1); for (const b of [this.sfx, this.mus]) b.connect(this.out); this.crowd = g(0); this.crowd.connect(this.fans); this.room = g(1); this.room.connect(this.crowd);
+    /* the horn, the announcer and the music go round the compressor, so that a big hit does not make them pump. Music also passes a filter that muffles it while paused, and two gains that duck it, under the big moments and under the announcer. The horn and the crowd make room for him too */
+    this.hornT = g(1); this.horns.connect(this.hornT); this.hornT.connect(this.master); this.fansT = g(1); this.fans.connect(this.fansT); this.fansT.connect(this.out); this.pa = g(1); this.pa.connect(this.master); this.dip = g(1); this.talk = g(1); this.dip.connect(this.talk); this.talk.connect(this.master); this.felt = c.createBiquadFilter(); this.felt.type = 'lowpass'; this.felt.frequency.value = 20000; this.felt.Q.value = .3; this.felt.connect(this.dip); this.band = g(0); this.band.connect(this.felt);
     const n = this.noise = c.createBuffer(1, c.sampleRate * 2, c.sampleRate), d = n.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
     /* room tone: two bands of noise that swell with the crowd */
-    for (const [f, q, v] of [[520, .7, .5], [1350, .9, .28]]) { const s = c.createBufferSource(); s.buffer = n; s.loop = true; s.playbackRate.value = .7 + q * .2; const b = c.createBiquadFilter(); b.type = 'bandpass'; b.frequency.value = f; b.Q.value = q; const k = g(v); s.connect(b); b.connect(k); k.connect(this.crowd); const l = c.createOscillator(), lg = g(v * .3); l.frequency.value = .23 + q * .3; l.connect(lg); lg.connect(k.gain); l.start(); s.start(); }
-    this.tune(); this.apply();
+    for (const [f, q, v] of [[520, .7, .5], [1350, .9, .28]]) { const s = c.createBufferSource(); s.buffer = n; s.loop = true; s.playbackRate.value = .7 + q * .2; const b = c.createBiquadFilter(); b.type = 'bandpass'; b.frequency.value = f; b.Q.value = q; const k = g(v); s.connect(b); b.connect(k); k.connect(this.room); const l = c.createOscillator(), lg = g(v * .3); l.frequency.value = .23 + q * .3; l.connect(lg); lg.connect(k.gain); l.start(); s.start(); }
+    this.apply(); this.load(); if (this.want) this.play(this.want);
   }
   set(k, v) { this.vol[k] = v; this.apply(); if (!this.loudness('voice') && window.speechSynthesis) speechSynthesis.cancel(); }
   /* ears hear loudness on a curve, so the sliders follow one */
   gain(k) { const v = this.vol[k] / 100; return k === 'master' ? (this.muted ? 0 : v * v) : Math.pow(v * 2, 1.5); }
   loudness(k) { return this.gain('master') * this.gain(k); }
-  apply() { if (!this.ctx) return; const t = this.ctx.currentTime, to = (n, v, s = .05) => n.gain.setTargetAtTime(v, t, s); to(this.master, .9 * this.gain('master') * (this.quiet ? .3 : 1)); to(this.sfx, this.gain('fx')); to(this.fans, this.gain('crowd')); to(this.horns, this.gain('horn')); to(this.mus, this.gain('music') * (this.loud ? .34 : .24), this.swell ? .4 : .05); this.swell = false; }
-  level(menu) { this.loud = menu; this.swell = true; this.apply(); }
+  apply() { if (!this.ctx) return; const t = this.ctx.currentTime, to = (n, v, s = .05) => n.gain.setTargetAtTime(v, t, s); to(this.master, .9 * this.gain('master') * (this.quiet ? .3 : 1)); to(this.sfx, this.gain('fx')); to(this.fans, this.gain('crowd')); to(this.horns, this.gain('horn')); to(this.mus, this.gain('music') * (this.loud ? .34 : .24), this.swell ? .4 : .05); to(this.band, this.gain('music') * (this.loud ? MIX.menu : MIX.game), this.swell ? .3 : .05); to(this.pa, this.gain('voice')); this.felt.frequency.setTargetAtTime(this.quiet ? 620 : 20000, t, .08); this.swell = false; }
+  /* menus have their own tune. A pause (held) keeps the one that was playing */
+  level(menu, held) { this.loud = menu && !held; this.swell = true; this.apply(); if (held) return; if (menu) { if (this.ctx) this.crowd.gain.setTargetAtTime(.03, this.ctx.currentTime, 1.5); if (this.want !== 'menu') this.play('menu'); } else if (!GAME_TUNES.includes(this.want)) { this.point = ''; this.play(this.another()); } }
   hush(q) { this.quiet = !!q; this.apply(); }
   mute() { this.muted = !this.muted; this.apply(); if (this.muted && window.speechSynthesis) speechSynthesis.cancel(); return this.muted; }
   /* a taste of whatever slider is being moved */
   taste(k, done) {
-    if (!this.ctx || this.ctx.state !== 'running') return; if (k === 'fx' || k === 'master') { if (this.ready('t', .16)) { this.tone('triangle', 560, 150, .09, .30); this.hiss(.06, .28, 'bandpass', 2400, 900, .8); } }
+    if (!this.ctx || this.ctx.state !== 'running') return; if (this.full) { if (k === 'fx' || k === 'master') { if (this.ready('t', .22)) this.hit(pick(['bonk', 'pan', 'boing', 'pow']), .6); } else if (k === 'crowd') { if (done || this.ready('t', .9)) { this.cut(this.try); this.try = this.hit('ooh', .7, { bus: this.fans }); } } else if (k === 'horn') { if (done || this.ready('t', 1.3)) { this.cut(this.try); this.try = this.hit('moo', .9, { bus: this.horns }); } } else if (k === 'voice' && done) { this.mic = null; this.call('goal', 9); } return; }
+    if (k === 'fx' || k === 'master') { if (this.ready('t', .16)) { this.tone('triangle', 560, 150, .09, .30); this.hiss(.06, .28, 'bandpass', 2400, 900, .8); } }
     else if (k === 'crowd') { if (done || this.ready('t', .7)) this.ooh(1.1, true); } else if (k === 'horn') { if (done || this.ready('t', .6)) for (const [f, v] of [[116.5, .16], [174.6, .12], [233.1, .12]]) this.tone('sawtooth', f, f * .994, .5, v, 0, { hold: .3, lp: 1300, a: .03, bus: this.horns }); }
     else if (k === 'voice' && done) { this.said = -9e9; this.say('Goal!', 9); }
   }
@@ -2673,10 +2683,108 @@ class Sound {
   bell(at, v = .16) { this.tone('square', 562 * (1 + Math.random() * .03), 555, .16, v * .55, at, { lp: 3200, bus: this.fans }); this.tone('square', 845 * (1 + Math.random() * .03), 838, .20, v * .45, at, { lp: 3800, bus: this.fans }); }
 
   /* per-frame: crowd loudness and skating */
-  frame(sim, show, dt) { if (!this.ctx) return; const t = this.ctx.currentTime; this.crowd.gain.setTargetAtTime(.05 + show.cheer * .26, t, .18); if (sim.phase !== 'play') return; for (const h of sim.humans.length ? sim.humans.map(q => q.sk) : [sim.puck.owner]) { if (!h || !h.up) continue; const v = hyp(h.vx, h.vz), s = Math.floor(h.stride / Math.PI); if (v > 2.5 && h.mx * h.mx + h.mz * h.mz > .05 && h._s !== s && this.ready('stride', .1)) { h._s = s; this.hiss(.13, .035 + v * .006, 'bandpass', 2600 + Math.random() * 900, 1700, 1.4, 0, .02); } } }
+  frame(sim, show, dt) { if (!this.ctx) return; const t = this.ctx.currentTime; this.crowd.gain.setTargetAtTime(this.full ? .23 + show.cheer * .45 : .05 + show.cheer * .26, t, .18); if (sim.phase !== 'play') return; for (const h of sim.humans.length ? sim.humans.map(q => q.sk) : [sim.puck.owner]) { if (!h || !h.up) continue; const v = hyp(h.vx, h.vz), s = Math.floor(h.stride / Math.PI); if (v > 2.5 && h.mx * h.mx + h.mz * h.mz > .05 && h._s !== s && this.ready('stride', .1)) { h._s = s; if (!this.hit('skate', MIX.skate + v * .003, { pan: pans(h.x), rate: .94 + v * .012 })) this.hiss(.13, .035 + v * .006, 'bandpass', 2600 + Math.random() * 900, 1700, 1.4, 0, .02); } } }
 
-  on(e, sim) {
-    if (!this.ctx) return; const r = Math.random; switch (e.type) {
+  /* ---------- the recordings ---------- */
+  /* a pack is a script, not a download: a page opened straight from a folder may not fetch files, but it may load scripts */
+  pack(n) {
+    if ((this.lost[n] || 0) > 2) return Promise.resolve(null);
+    return this.packs[n] || (this.packs[n] = new Promise(done => {
+      const e = document.createElement('script'), end = () => { const p = (window.BARN_AUDIO || {})[n] || null; if (!p) { this.lost[n] = (this.lost[n] || 0) + 1; delete this.packs[n]; } e.remove(); done(p); };
+      e.src = 'audio/' + n + '.js'; e.onload = e.onerror = end; document.head.append(e);
+    }));
+  }
+  /* fetched while the title screen is up, so the first click already has its tune */
+  async early() { await this.pack('menu'); await this.pack('effects'); await this.pack('voice'); }
+  /* mp3 to samples. An mp3 starts with a sliver of silence that some browsers keep: find where the sound starts */
+  decode(t, whole) {
+    const s = atob(t), a = new Uint8Array(s.length); for (let i = 0; i < a.length; i++) a[i] = s.charCodeAt(i);
+    return new Promise(done => { const p = this.ctx.decodeAudioData(a.buffer, b => { b.at = 0; if (!whole) { const d = b.getChannelData(0), n = Math.min(d.length, b.sampleRate * .12 | 0); let i = 0; while (i < n && Math.abs(d[i]) < .012) i++; b.at = i < n ? Math.max(0, i / b.sampleRate - .002) : 0; } done(b); }, () => done(null)); if (p && p.catch) p.catch(() => {}); });
+  }
+  async load() {
+    if (this.loading) return; this.loading = true;
+    for (const n of ['effects', 'voice']) {
+      const p = await this.pack(n); if (!p) continue;
+      await Promise.all(Object.keys(p).map(async k => { const L = (await Promise.all(p[k].map(t => this.decode(t, k === 'crowdloop' || k === 'fanfare')))).filter(Boolean); if (L.length) this.kit[k] = L; })); window.BARN_AUDIO[n] = {};
+      if (n === 'effects' && this.kit.pass && this.kit.moohorn) { this.full = true; const b = this.kit.crowdloop && this.kit.crowdloop[0]; if (b) { const s = this.ctx.createBufferSource(); s.buffer = b; s.loop = true; s.loopStart = .2; s.loopEnd = 13.4; s.connect(this.crowd); s.start(0, .2); this.room.gain.setTargetAtTime(0, this.ctx.currentTime, .4); } }
+    }
+    this.loading = false;
+  }
+  /* plays one take of a recorded sound, never the same take twice running. Gives back a handle, or null if there is nothing to play */
+  hit(n, v = 1, o = {}) {
+    const L = this.kit[n], c = this.ctx; if (!L || !c || c.state !== 'running') return null; if (this.voices > 40 && !o.must) return {};
+    let i = 0; if (L.length > 1) { i = Math.random() * (L.length - 1) | 0; if (i >= (this.takes[n] ?? L.length)) i++; } this.takes[n] = i;
+    const b = L[i], s = c.createBufferSource(), g = c.createGain(), at = c.currentTime + (o.at || 0), rate = (o.rate || 1) * (1 + (Math.random() * 2 - 1) * (o.vary ?? .05)); s.buffer = b; s.playbackRate.value = rate; g.gain.value = v; s.connect(g); let e = g;
+    if (o.pan && c.createStereoPanner) { const p = c.createStereoPanner(); p.pan.value = o.pan; g.connect(p); e = p; } e.connect(o.bus || this.sfx); this.voices++; s.onended = () => { this.voices--; e.disconnect(); }; s.start(at, b.at); return { s, g, at, end: at + (b.duration - b.at) / rate };
+  }
+  /* stops something early, without a click */
+  cut(q, d = .06) { if (!q || !q.s) return; const t = this.ctx.currentTime; if (t > q.end) return; q.g.gain.cancelScheduledValues(t); q.g.gain.setValueAtTime(q.g.gain.value, t); q.g.gain.setTargetAtTime(0, t, d / 3); try { q.s.stop(t + d * 2); } catch (e) { /* already over */ } }
+  /* turns the music down for a moment. While two moments overlap, the quieter one wins */
+  duck(v, hold, back = .3) { const t = this.ctx.currentTime, g = this.dip.gain; let till = t + hold; if (t < (this.dipT || 0)) { v = Math.min(v, this.dipV); till = Math.max(till, this.dipT); } this.dipV = v; this.dipT = till; g.cancelScheduledValues(t); g.setValueAtTime(g.value, t); g.setTargetAtTime(v, t, .05); g.setTargetAtTime(1, till, back); }
+  /* the PA announcer. A bigger moment (pri) talks over a smaller one, and small talk leaves room to breathe */
+  call(k, pri = 1, at = 0, text = '') {
+    if (!this.kit['v_' + k]) { if (text) setTimeout(() => this.say(text, pri), at * 1000); return; } const t = this.ctx.currentTime + at, m = this.mic; if (m && t < m.end) { if (pri <= m.pri) return; this.cut(m, .09); } else if (m && pri < 2 && t - m.end < 5) return;
+    const q = this.hit('v_' + k, MIX.voice, { at, bus: this.pa, vary: 0, must: 1 }); if (!q) return; q.pri = pri; this.mic = q; const n = this.ctx.currentTime; for (const [b, v] of [[this.talk, .5], [this.hornT, .4], [this.fansT, .5]]) { const g = b.gain; g.cancelScheduledValues(n); g.setValueAtTime(g.value, n); g.setTargetAtTime(v, q.at, .05); g.setTargetAtTime(1, q.end, .2); }
+  }
+  door(shut, still) { if (this.full) this.hit(shut ? 'door_shut' : 'door_open', shut ? .55 : .4, { at: shut && !still ? .26 : 0 }); }
+
+  /* ---------- music ---------- */
+  another() { return this.turn = this.turn ? (this.turn === 'game1' ? 'game2' : 'game1') : pick(['game1', 'game2']); }
+  /* one tune at a time. The old one carries on until the new one is ready to take over */
+  async play(k) {
+    this.want = k; const c = this.ctx; if (!c) return; if (k !== 'menu') { this.after = 0; this.cut(this.brass, .3); this.brass = null; }
+    let b = this.reel[k]; if (!b) { const p = await this.pack(k); if (this.want !== k) return; b = p && await this.decode(p.data, true); if (this.want !== k) return; if (!b) { this.cut(this.now, .4); this.now = null; this.tune(); return; } b.loop = p.loop; this.reel[k] = b; }
+    if (this.now && this.now.k === k) return; clearInterval(this.timer); this.timer = 0;
+    /* decoded music is big: keep this tune and the menu's, and decode the others again when they come round */
+    for (const n in this.reel) if (n !== k && n !== 'menu') delete this.reel[n];
+    const s = c.createBufferSource(), g = c.createGain(), at = Math.max(c.currentTime + .02, this.after); this.cut(this.now, this.now && this.now.k === 'menu' ? 1.1 : k === 'final' ? .25 : .4); s.buffer = b; s.loop = true; s.loopStart = b.loop[0]; s.loopEnd = b.loop[1]; g.gain.setValueAtTime(0, c.currentTime); g.gain.setValueAtTime(0, at); g.gain.linearRampToValueAtTime(1, at + .04); s.connect(g); g.connect(this.band); s.start(at); this.now = { k, s, g, t: at };
+    /* have the next one waiting */
+    if (k !== 'menu') { await this.pack(k === 'game1' ? 'game2' : 'game1'); this.pack('final'); } else this.pack('game1').then(() => this.pack('game2'));
+  }
+  /* the music follows the match: a fresh tune after a goal or a break, and the showdown tune when it gets tight */
+  follow(e, sim) {
+    const L = sim.o.limit, tight = sim.overtime || (L > 0 && Math.max(sim.score[0], sim.score[1]) >= L - 1); switch (e.type) {
+      case 'restart': if (tight) this.want !== 'final' && this.play('final'); else if (!this.now || this.ctx.currentTime - this.now.t > 45) this.play(this.another()); break;
+      case 'lineup': if (tight) this.want !== 'final' && this.play('final'); else if (!e.first) this.play(this.another()); break; case 'lastmin': if (this.want !== 'final') this.play('final'); break;
+      case 'gameover': this.want = ''; this.cut(this.now, .5); this.now = null; this.dipT = 0; this.duck(1, 0, .05); if (this.full) { this.brass = this.hit('fanfare', .9, { bus: this.band, vary: 0, must: 1 }); this.after = this.ctx.currentTime + 6.1; } break;
+    }
+  }
+
+  /* ---------- what happens on the ice ---------- */
+  on(e, sim) { if (!this.ctx) return; this.follow(e, sim); if (this.full) this.real(e, sim); else this.made(e, sim); }
+  real(e, sim) {
+    const r = Math.random, pan = pans(e.x !== undefined ? e.x : e.p ? e.p.x : 0), h = (n, v, o) => this.hit(n, v, { pan, ...o }), fans = (n, v, at = 0) => this.hit(n, v, { at, bus: this.fans }); switch (e.type) {
+      case 'pass': if (this.ready('pass', .04)) { const k = clamp(((e.v || 16) - 12) / 28, 0, 1); h('pass', .5 + .35 * k, { rate: 1.08 - .16 * k }); } break;
+      case 'shot': if (this.ready('shot', .05)) { const k = clamp(e.v / 32, .6, 1.3); h('shot', .55 * k); if (e.one && e.p.human >= 0) h('ace', e.sweet ? .6 : .35); if (e.hot) h('fire', .7); } break;
+      case 'take': if (this.ready('take', .06)) h('take', .3); break; case 'stick': if (this.ready('stick', .05)) h('stick', .4); break; case 'poke': if (this.ready('stick', .05)) h('stick', .3); break; case 'drawwon': h('stick', .5); break;
+      case 'board': if (e.v > 3 && this.ready('board', .05)) { const k = clamp(e.v / 26, .15, 1); h('board', .8 * k, { rate: 1.12 - .2 * k }); } break; case 'bounce': if (e.v > 2 && this.ready('bounce', .08)) h('drop', clamp(e.v / 30, .05, .25), { rate: 1.2 }); break;
+      case 'post': if (this.ready('post', .08)) { h('post', .75); fans('ooh', .4, .12); if (r() < .5) this.call('post', 1, .3); } break;
+      case 'save': if (this.ready('save', .05)) { if (e.k === 'glove') h('glove', .85); else h('pads', .85); if (e.v > 24) { fans(r() < .5 ? 'clap' : 'ooh', .5, .1); if (r() < .4) this.call(r() < .4 ? 'robbed' : 'save', 1, .25); } } break;
+      case 'block': if (this.ready('block', .06)) h('pads', .45); break; case 'cover': if (this.ready('block', .06)) h('pads', .3); break; case 'mesh': if (this.ready('block', .06)) h('net', .3); break; case 'scrape': if (this.ready('scrape', .2)) h('scrape', .07); break;
+      case 'bump': if (this.ready('bump', .1)) h('bump', .5); break; case 'spin': if (this.ready('spin', .1)) h('spin', .4); break; case 'lift': if (this.ready('lift', .08)) h('swish', .2, { rate: 1.25 }); break; case 'lifted': if (this.ready('lifted', .1)) { h('stick', .6); h('swish', .2); } break;
+      case 'lunge': if (this.ready('lunge', .08)) h('swish', .24); break; case 'miss': if (this.ready('deke', .1)) h('swish', .34, { rate: .9 }); break; case 'deke': if (this.ready('deke', .1)) h('swish', .26, { rate: 1.3 }); break; case 'dive': if (this.ready('dive', .2)) h('slide', .24); break;
+      /* body checks: a thump, and something out of a comic on top */
+      case 'hit': if (this.ready('hit', .04)) { const k = clamp((e.v - 5) / 9, 0, 1); h('bump', e.down ? .7 : .45); if (e.down) { let c; do c = pick(k > .6 ? ['pan', 'crash', 'boing', 'pow', 'bonk'] : ['bonk', 'pow', 'boing', 'pan']); while (c === this.gag); this.gag = c; h(c, .55 + .3 * k, { at: .015 }); if (k > .5) fans('ooh', .3 + .3 * k, .06); if (r() < .22) this.call(pick(['hit', 'timber', 'mark']), 1, .35); } else if (r() < .25) h('bonk', .3, { rate: 1.15 }); } break;
+      case 'fell': if (!e.over && this.ready('fell', .15)) h('fall', .4, { at: .26, pan: pans(e.p.x) }); break;
+      case 'over': h('over', .6); fans('ooh', .75, .1); this.call(pick(['boards', 'hay', 'snowbank']), 2, .5); break; case 'land': h('snow', .7); break; case 'climb': h('climb', .3); break; case 'slip': h('slip', .6); h('fall', .6, { at: .42 }); this.call('whoops', 2, .5); break;
+      case 'spawn': if (this.ready('spawn', .05)) h('spawn', .45); break; case 'power': h('p_' + e.k, .65); this.call(e.k, 2, .2); break; case 'thaw': case 'shatter': h('shatter', .6); break; case 'mash': if (this.ready('mash', .04)) h('mash', .35); break; case 'fade': h('fade', .3); break;
+      case 'drop': h('drop', .8); h('ui_start', .3, { at: .02 }); break; case 'switch': h('ui_move', .16); break;
+      case 'goal': this.goal(e); break;
+      case 'horn': this.hit('buzzer', .5, { bus: this.horns }); fans('roar', e.final ? .6 : .35, .2); this.duck(.3, e.final ? 2 : 2.6, .3); this.call(e.final ? 'game' : 'periodend', 3, 1.1); break; case 'period': if (e.n === 2 || e.n === 3) this.call(e.n === 2 ? 'second' : 'third', 3, .4); break;
+      case 'lineup': if (sim.overtime) this.call('overtime', 3, .3); else if (e.first) this.call('welcome', 2, .35); break; case 'lastmin': this.call('lastmin', 2); break;
+      case 'restart': { const L = sim.o.limit, n = L ? [0, 1].filter(t => sim.score[t] === L - 1).join() : ''; if (n && this.point !== n) { this.point = n; this.call('gamepoint', 2, .2); } break; }
+      case 'gameover': fans('roar', .7); this.call(e.team ? 'roosterswin' : 'oxwin', 4, .9); break;
+    }
+  }
+  /* KABOOM, and the whole barn moos */
+  goal(e) {
+    this.duck(.1, 2.7, .3); this.hit('net', .35); this.hit('kaboom', .75); this.hit(pick(['boing', 'pan', 'crash', 'bonk']), .55, { at: .14 }); this.hit('moohorn', MIX.moo, { at: .2, bus: this.horns, vary: .02, must: 1 });
+    const fans = (n, v, at) => this.hit(n, v, { at, bus: this.fans, must: 1 }); fans('roar', .45, .1); fans('cowbells', .27, .6); if (e.team) fans('rooster', .4, 2.1);
+    const who = e.by && e.by.who && e.by.who.last; this.mic && this.cut(this.mic, .09); this.mic = null; this.call(e.n > 1 ? 'twice' : e.over ? 'goal' : who && this.kit['v_' + who] && Math.random() < .5 ? who : pick(['goal', 'goal', 'cow', 'cow', 'lamp', 'shelf', 'burner', e.team ? 'roosters' : 'ox']), 3, 1.95);
+  }
+  /* the same events, synthesised */
+  made(e, sim) {
+    const r = Math.random; switch (e.type) {
       case 'pass': if (this.ready('pass', .04)) { const k = clamp(((e.v || 16) - 12) / 28, 0, 1); this.tone('triangle', 820 - 260 * k, 330 - 170 * k, .05 + .04 * k, .20 + .16 * k); this.hiss(.035 + .02 * k, .16 + .18 * k, 'highpass', 1800 - 500 * k, 3000); } break;
       case 'shot': if (this.ready('shot', .05)) { const k = clamp(e.v / 32, .6, 1.4); this.tone('triangle', 620 * k, 140, .09, .34 * k); this.hiss(.06, .34 * k, 'bandpass', 2400, 900, .8); if (e.one && e.p.human >= 0) this.tone('square', e.sweet ? 1500 : 1050, e.sweet ? 1000 : 700, .05, e.sweet ? .09 : .06); if (e.hot) { this.hiss(.7, .4, 'bandpass', 500, 2600, .7, 0, .05); this.tone('sawtooth', 120, 420, .5, .10, 0, { lp: 1600 }); } } break;
       case 'take': if (this.ready('take', .06)) this.tone('triangle', 540, 260, .04, .13); break; case 'stick': if (this.ready('stick', .05)) { this.tone('square', 900, 420, .035, .08); this.hiss(.03, .14, 'highpass', 2200, 3200); } break;
@@ -2708,14 +2816,14 @@ class Sound {
   string(f, d = 1.1, bright = .5) { const c = this.ctx, sr = c.sampleRate, b = c.createBuffer(1, sr * d, sr), o = b.getChannelData(0), n = Math.round(sr / f), l = new Float32Array(n); for (let i = 0; i < n; i++) l[i] = Math.random() * 2 - 1; for (let i = 1; i < n; i++) l[i] = l[i] * bright + l[i - 1] * (1 - bright); let p = 0; const dec = Math.pow(.004, 1 / (f * d)); for (let i = 0; i < o.length; i++) { const q = (p + 1) % n, v = l[p]; o[i] = v * .9; l[p] = (l[p] + l[q]) * .5 * dec; p = q; } return b; }
   /* the tune: sixteen bars of rolling banjo over a walking bass */
   tune() {
-    const c = this.ctx, N = { G2: 98, A2: 110, B2: 123.5, C3: 130.8, D3: 146.8, E3: 164.8, 'F#3': 185, G3: 196, A3: 220, B3: 246.9, C4: 261.6, D4: 293.7, E4: 329.6, 'F#4': 370, G4: 392, A4: 440, B4: 493.9, C5: 523.3, D5: 587.3 }, B = {}; for (const k in N) B[k] = this.string(N[k], N[k] < 190 ? .8 : 1.0, N[k] < 190 ? .22 : .62);
+    if (this.timer) return; const c = this.ctx, N = { G2: 98, A2: 110, B2: 123.5, C3: 130.8, D3: 146.8, E3: 164.8, 'F#3': 185, G3: 196, A3: 220, B3: 246.9, C4: 261.6, D4: 293.7, E4: 329.6, 'F#4': 370, G4: 392, A4: 440, B4: 493.9, C5: 523.3, D5: 587.3 }, B = {}; for (const k in N) B[k] = this.string(N[k], N[k] < 190 ? .8 : 1.0, N[k] < 190 ? .22 : .62);
     const ch = { G: ['G3', 'B3', 'D4', 'G2', 'D3'], C: ['G3', 'C4', 'E4', 'C3', 'G2'], D: ['A3', 'D4', 'F#4', 'D3', 'A2'], E: ['G3', 'B3', 'E4', 'E3', 'B2'] }, bars = 'G G C G G E D D G G C G C G D G'.split(' '), roll = [[0, 1, 2, 'G4', 1, 2, 'G4', 1], [1, 2, 'G4', 0, 2, 'G4', 1, 2]], lead = { 3: ['B4', 'A4', 'G4', 'D4'], 7: ['A4', 'B4', 'C5', 'D5'], 11: ['D5', 'B4', 'A4', 'G4'], 15: ['A4', 'B4', 'A4', 'G4'] }, step = 60 / 138 / 2; let at = c.currentTime + .15, i = 0;
     const play = (b, t, v, rate = 1) => { const s = c.createBufferSource(), g = c.createGain(); s.buffer = b; s.playbackRate.value = rate; g.gain.value = v; s.connect(g); g.connect(this.mus); s.start(t); };
     this.timer = setInterval(() => { if (c.state !== 'running') { at = Math.max(at, c.currentTime + .1); return; } if (!this.vol.music || !this.gain('master')) { at = c.currentTime + .1; return; } while (at < c.currentTime + .35) { const bar = Math.floor(i / 8) % 16, k = i % 8, C = ch[bars[bar]], n = roll[bar % 2][k]; play(B[typeof n === 'string' ? n : C[n]], at + (k % 2) * step * .10, k % 3 === 0 ? .62 : .42); if (k === 0) play(B[C[3]], at, .95); if (k === 4) play(B[C[4]], at, .80); if (lead[bar] && k % 2 === 0) play(B[lead[bar][k / 2]], at, .62); if (k === 2 || k === 6) { const s = c.createBufferSource(), g = c.createGain(), f = c.createBiquadFilter(); s.buffer = this.noise; f.type = 'bandpass'; f.frequency.value = 2100; g.gain.setValueAtTime(.16, at); g.gain.exponentialRampToValueAtTime(.001, at + .07); s.connect(f); f.connect(g); g.connect(this.mus); s.start(at, Math.random(), .1); } at += step; i++; } }, 90);
   }
   /* PA announcer. pri decides who gets to interrupt whom */
   say(t, pri = 1) { const S = window.speechSynthesis; const loud = Math.min(1, 1.2 * this.loudness('voice')); if (loud < .004 || this.noVoice || !S || window.__TEST__) return; const now = performance.now(); if (S.speaking && pri <= (this.pri || 0) && now - (this.said || 0) < 1600) return; if (pri < 2 && now - (this.said || 0) < 2500) return; try { if (S.speaking) S.cancel(); if (!this.vox) { const v = S.getVoices().filter(v => /^en/i.test(v.lang)); this.vox = v.find(v => /david|daniel|guy|fred|alex|male|george|ryan/i.test(v.name) && !/female/i.test(v.name)) || v[0]; } const u = new SpeechSynthesisUtterance(t); if (this.vox) u.voice = this.vox; u.pitch = .55; u.rate = 1.12; u.volume = loud; S.speak(u); this.pri = pri; this.said = now; } catch (e) { this.noVoice = true; } }
-  click(k) { if (this.ready('ui', .03)) k === 'back' ? this.tone('triangle', 420, 250, .08, .14) : k === 'go' ? [523, 659, 784].forEach((f, i) => this.tone('triangle', f, f, .12, .15, i * .06)) : this.tone('triangle', 700, 860, .05, .11); }
+  click(k) { if (!this.ready('ui', .03)) return; if (this.full) { k === 'back' ? this.hit('ui_ok', .34, { rate: .7 }) : k === 'go' ? this.hit('ui_start', .5) : k === 'move' ? this.hit('ui_move', .22) : this.hit('ui_ok', .4); return; } k === 'back' ? this.tone('triangle', 420, 250, .08, .14) : k === 'go' ? [523, 659, 784].forEach((f, i) => this.tone('triangle', f, f, .12, .15, i * .06)) : this.tone('triangle', 700, 860, .05, .11); }
 }
 const pick = a => a[Math.random() * a.length | 0];
 </script>
@@ -3001,7 +3109,7 @@ class UI {
     if (cur.dataset.slot && (d === 'up' || d === 'down')) { const low = d === 'down' && cur.dataset.seen; if (!low) { this.g.sound.click(); cur.dataset.seen = ''; return this.g.swapSkater(+cur.dataset.slot, d === 'up' ? 1 : -1); } }
     const r = cur.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2; let best = null, bs = 1e9; for (const b of all) { if (b === cur) continue; const q = b.getBoundingClientRect(), dx = q.left + q.width / 2 - cx, dy = q.top + q.height / 2 - cy, [f, s] = d === 'up' ? [-dy, dx] : d === 'down' ? [dy, dx] : d === 'left' ? [-dx, dy] : [dx, dy]; if (f < 6) continue; const v = f + Math.abs(s) * 2.2; if (v < bs) { bs = v; best = b; } } if (best) this.focus(best);
   }
-  focus(b) { if (!b) return; this.focusOff(); b.focus(); b.classList.add('at'); b.scrollIntoView({ block: 'nearest' }); this.g.sound.click(); }
+  focus(b) { if (!b) return; this.focusOff(); b.focus(); b.classList.add('at'); b.scrollIntoView({ block: 'nearest' }); this.g.sound.click('move'); }
 
   /* ---------- during play ---------- */
   hud(on) { $('hud').hidden = !on; if (!on) { $('call').textContent = ''; this.shouts = []; for (const t of this.tags.values()) t.remove(); this.tags.clear(); $('labels').textContent = ''; this.edges = {}; } this.sc = [-1, -1]; this.hintKey = ''; }
@@ -3095,7 +3203,7 @@ class Game {
     let inTime = document.fonts.check('64px Shrikhand'); fonts.then(() => { if (!inTime) { this.show.repaint(); this.logo(); } }); this.ui = new UI(this); this.logo(); if (matchMedia('(pointer:coarse)').matches) { this.sides.touch = 0; this.sides.kb = 1; } if (matchMedia('(prefers-reduced-motion:reduce)').matches) this.set.shake = 0;
     for (const k in OPTS) this.applySettings(k, true); this.filling(); this.attract(); this.size(); addEventListener('resize', () => this.size()); document.addEventListener('visibilitychange', () => { this.away(document.hidden); if (document.hidden) { if (this.mode === 'play' && !this.party.on) this.pause(true); this.sound.hush(true); } else this.sound.hush(this.mode === 'pause' && this.ui.screen !== 'options'); });
     this.canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); $('load').textContent = 'The graphics driver reset. Reload the page to carry on.'; $('load').classList.add('say'); $('doors').classList.add('shut'); });
-    this.ui.go('title', true); this.draw(1 / 60); await tick(); $('doors').classList.remove('shut'); $('load').classList.remove('say'); this.last = performance.now(); if (!window.__TEST__) { requestAnimationFrame(t => { this.last = t; this.loop(t); }); setInterval(() => { if (this.party.on && !this.bg && performance.now() - this.last > 260) this.away(true); }, 120); } this.ready = true;
+    this.ui.go('title', true); this.draw(1 / 60); await tick(); $('doors').classList.remove('shut'); $('load').classList.remove('say'); this.last = performance.now(); this.sound.early(); if (!window.__TEST__) { requestAnimationFrame(t => { this.last = t; this.loop(t); }); setInterval(() => { if (this.party.on && !this.bg && performance.now() - this.last > 260) this.away(true); }, 120); } this.ready = true;
     const inv = !(window.claude && window.claude.use) && new URLSearchParams(location.search).get('party'); if (inv) { this.ui.go('join'); $('jcode').value = cleanCode('party=' + inv); this.party.join('party=' + inv); }
   }
   /* the title is painted, not typed */
@@ -3106,13 +3214,13 @@ class Game {
   val(k) { return (OPTS[k].vals || [])[this.set[k]] ?? this.set[k]; }
 
   /* ---------- screens ---------- */
-  doors(shut) { const d = $('doors'); d.classList.toggle('shut', shut); return new Promise(r => setTimeout(r, matchMedia('(prefers-reduced-motion:reduce)').matches ? 20 : 480)); }
+  doors(shut) { const d = $('doors'), still = matchMedia('(prefers-reduced-motion:reduce)').matches; d.classList.toggle('shut', shut); this.sound.door(shut, still); return new Promise(r => setTimeout(r, still ? 20 : 480)); }
   /* the one person at this machine, when others are playing from theirs */
   get local() { const L = this.sim ? this.sim.humans.filter(h => !far(h.dev)) : []; return L[0] || null; }
   get playing() { return this.mode === 'play' || (this.mode === 'pause' && this.party.live); }
   hand() { const l = this.input.last; return l.startsWith('pad') ? l : l === 'touch' || (!l && this.input.kind === 'touch') ? 'touch' : 'kb'; }
   speed() { const P = this.party; return P.guest && P.lob ? OPTS.pace.vals[clamp(num(P.lob.s[2], 1) | 0, 0, 2)] : this.val('pace'); }
-  entered(s) { this.sideShift(); this.sound.level(s !== ''); this.sound.hush(this.mode === 'pause' && s !== 'options' && !this.party.on); if (s === 'title' && this.mode !== 'title') { this.mode = 'title'; this.attract(); } if ((s === 'setup' || s === 'party') && this.mode === 'end') { this.mode = 'title'; this.attract(); } if (this.mode === 'lines' && s !== 'skaters') { this.mode = 'title'; this.attract(); } }
+  entered(s) { this.sideShift(); this.sound.level(s !== '', this.mode === 'pause'); this.sound.hush(this.mode === 'pause' && s !== 'options' && !this.party.on); if (s === 'title' && this.mode !== 'title') { this.mode = 'title'; this.attract(); } if ((s === 'setup' || s === 'party') && this.mode === 'end') { this.mode = 'title'; this.attract(); } if (this.mode === 'lines' && s !== 'skaters') { this.mode = 'title'; this.attract(); } }
   /* the line-ups being chosen: my own, or the party's */
   get lineNow() { return this.party.on && this.party.ln ? this.party.ln : this.line; }
   attract() { this.sim = new Sim({ limit: 99, skill: 1, seed: Math.random() * 1e9 | 0, lines: this.lineNow, upTeam: 1 }); this.sim.pt = -.1; this.show.cones = 0; this.show.dress(this.sim); this.show.fx.length = 0; this.acc = 0; }
