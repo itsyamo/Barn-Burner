@@ -393,6 +393,9 @@ const SNIPE = { quick: .02, full: .05, foolQ: .12, foolF: .32, tip: .10, slide: 
 /* one-timers: only off a pass that gets to you within reach metres of their net. early and late: how long before the puck arrives, and after it, a press still counts.
    dead: how close to the moment is perfect, and that is meant to be hard. Perfect timing goes hard to the open side. Anything else is weaker and pulled towards the goalie, by pull. rob1, rob2: how often he throws himself across in time */
 const ONE = { reach: 7.5, early: .26, late: .20, dead: .025, hard: .85, soft: .65, pull: .05, rob1: .42, rob2: .38 };
+/* how safe the puck is for a team with a person on it. mid: how much of a body counts as the middle; pass, shot: how often the middle stops one. reach: how often a stick beside
+   the lane gets to a pass. A body only stops a shot with its middle, whoever took it. tip: a stick catching a shot on its way by. strip, poke, check: how much of the usual danger a carrier is in, and settle: seconds of peace after taking a pass */
+const SAFE = { mid: .11, pass: .42, reach: .10, shot: .85, tip: .008, strip: .55, poke: .72, settle: .45, check: .7 };
 const UP_TIME = .62, KEEPER_UP = .42;    // seconds to climb back onto the skates: a goalie is quicker about it
 const ICE_TIME = 4;                     // seconds somebody stays frozen if he does not break out
 
@@ -1006,7 +1009,7 @@ class Sim {
     const P = this.puck, o = P.owner; if (o && o.team === p.team) return;
     const dx = P.x - p.x, dz = P.z - p.z, d = hyp(dx, dz), c = (dx * Math.sin(p.face) + dz * Math.cos(p.face)) / (d || 1), reach = 1.95 * Math.max(1, p.size);
     if (d < reach && (c > .35 || d < .9) && P.y < .6) {
-      if (o) { if (o.goalie) return; const ch = .68 - (o.dekeT > 0 ? .45 : 0) - (o.cls === 'strong' ? .1 : 0) + (p.human >= 0 ? .1 : 0); if (this.r() > ch) return; this.loose(o, dx / d * 4 + this.rand(-1.5, 1.5), dz / d * 4 + this.rand(-1.5, 1.5)); o.grabCd = .5; p.s.steal++; }
+      if (o) { if (o.goalie) return; const ch = .68 - (o.dekeT > 0 ? .45 : 0) - (o.cls === 'strong' ? .1 : 0) + (p.human >= 0 ? .1 : 0); if (this.r() > ch * (this.people(o.team) ? SAFE.poke : 1)) return; this.loose(o, dx / d * 4 + this.rand(-1.5, 1.5), dz / d * 4 + this.rand(-1.5, 1.5)); o.grabCd = .5; p.s.steal++; }
       else { P.vx = P.vx * .3 + dx / (d || 1) * 4; P.vz = P.vz * .3 + dz / (d || 1) * 4; }
       this.touch(p); this.ev('stick', { x: P.x, z: P.z });
     }
@@ -1080,7 +1083,7 @@ class Sim {
     if (p.human >= 0 && q.human < 0 && !q.goalie) { const h = this.humans[p.human]; this.give(h, q); h.prev = Object.assign({}, h.inp); }
     this.ev('pass', { p, q, v });
   }
-  release(p, vx, vy, vz) { const P = this.puck; P.owner = null; P.vx = vx; P.vy = vy; P.vz = vz; P.shot = null; P.hot = 0; P.lob = false; P.space = false; P.blk = P.tip = null; p.grabCd = .28; p.charge = -1; this.roles = 0; this.touch(p); }
+  release(p, vx, vy, vz) { const P = this.puck; P.owner = null; P.vx = vx; P.vy = vy; P.vz = vz; P.shot = null; P.hot = 0; P.lob = false; P.space = false; P.blk = P.tip = P.tried = null; p.grabCd = .28; p.charge = -1; this.roles = 0; this.touch(p); }
   /* aim: -1..1 across the goal mouth, a spot from the mouse, or null to pick the open side */
   shoot(p, charge, aim, o = {}) {
     const P = this.puck; if (P.owner !== p && !o.one) return; const a = this.dir[p.team], gz = a * RINK.GL, G = this.goalies[1 - p.team], hot = p.has('hot');
@@ -1202,6 +1205,9 @@ class Sim {
     }
   }
   /* bodies in the way of a shot */
+  /* does the puck's line go through the middle of him, rather than past a leg or an arm? */
+  middle(p, w) { const P = this.puck, v = hyp(P.vx, P.vz) || 1; return Math.abs((P.x - p.x) * P.vz - (P.z - p.z) * P.vx) / v < w * p.size; }
+  people(t) { return this.humans.some(h => h.team === t); }
   blocks() {
     const P = this.puck, v = hyp(P.vx, P.vz); if (v < 9) return false; const by = P.shot ? P.shot.by : P.last;
     for (const p of this.skaters) {
@@ -1209,7 +1215,7 @@ class Sim {
       if (P.hot && p.up && p.team !== by.team && d < .75 * p.size && P.y < 1.6) { this.flatten(p, P.vx / v, P.vz / v, 12, by); this.ev('hit', { a: by, b: p, v: 11, x: p.x, z: p.z, down: true, hot: 1 }); continue; }
       const lying = p.state === 'down' || p.state === 'getup' || (p.act && p.act.k === 'dive'), rad = (lying ? .5 : .24) * p.size, top = (lying ? .4 : 1.35) * p.size;
       if (!P.hot && d < rad && P.y < top && P.blk !== p) {
-        P.blk = p; if (p.team === by.team && P.shot && this.r() < .8) continue; if (p.up && !P.shot) continue;
+        P.blk = p; if (p.team === by.team && P.shot && this.r() < .8) continue; if (p.up && !P.shot) continue; if (P.shot && !this.middle(p, lying ? .36 : SAFE.mid)) continue; if (P.shot && !lying && this.r() > SAFE.shot) continue;
         const nx = (P.x - p.x) / (d || 1), nz = (P.z - p.z) / (d || 1), vn = P.vx * nx + P.vz * nz; if (vn >= 0) continue;
         P.vx = (P.vx - nx * vn * 1.35) * .42 + this.rand(-2, 2); P.vz = (P.vz - nz * vn * 1.35) * .42 + this.rand(-2, 2); P.vy = this.rand(0, 2); P.shot = null; P.passTo = null; this.touch(p); this.ev('block', { p, x: P.x, z: P.z }); return false;
       }
@@ -1220,17 +1226,19 @@ class Sim {
   pickup() {
     const P = this.puck; if (P.owner || P.y > 1.2) return; let best = null, bd = 9; const T = this.pt2 || (this.pt2 = { x: 0, z: 0 });
     for (const p of this.skaters) {
-      const want = P.passTo === p, you = this.humans.some(h => h.team === p.team), easy = want || (you && (!P.shot || P.shot.clear));             // your side takes whatever it touches. Shots at a net still have to be blocked or saved
+      const want = P.passTo === p, you = this.humans.some(h => h.team === p.team), past = !want && !P.shot && !!P.passTo && P.passTo.team !== p.team && this.people(P.passTo.team) && hyp(P.vx, P.vz) > 6, easy = want || (you && !past && (!P.shot || P.shot.clear));             // your side takes whatever it touches. Shots at a net still have to be blocked or saved
       if (!p.up || p.grabCd > 0 || (p.stun > 0 && !want) || (p.act && p.act.k === 'dive') || (P.y > .75 && !easy)) continue; this.blade(p, T);
       const d = Math.min(hyp(P.x - T.x, P.z - T.z), hyp(P.x - p.x, P.z - p.z) * (easy ? .92 : 1.05)), rv = hyp(P.vx - p.vx, P.vz - p.vz);
       const R = (want ? 1.25 : p.human >= 0 ? 1.0 : easy ? .85 : .66) * Math.max(.9, p.size); if (d > R || d >= bd) continue;
       if (!want && P.lob && (P.vy > 0 || P.y > .15)) continue;      // a lifted pass sails over everybody's sticks until it comes down
       if (easy && !P.hot) { best = p; bd = d; continue; }
+      /* a person's pass going by an opponent: he gets one chance at it, a good one if it comes straight at him and a poor one if he has to reach */
+      if (past) { if (d > .62 * Math.max(.9, p.size)) continue; if ((P.tried || (P.tried = [])).includes(p)) continue; const mid = this.middle(p, SAFE.mid * 1.4); if (mid && hyp(P.x - p.x, P.z - p.z) > .34) continue; P.tried.push(p); if (this.r() < (mid ? SAFE.pass : SAFE.reach)) { best = p; bd = d; } continue; }
       if (!want && !P.shot && P.passTo && P.passTo.team !== p.team && rv > 19) {                       // a hard pass right past somebody: he gets one stab at it
         if (P.tip === p || d > .62) continue; P.tip = p; if (this.r() > this.brain[p.team].steal * .6 * clamp(1.55 - rv / 38, .3, 1)) continue; if (this.r() < .5) { best = p; bd = d; continue; }
         P.vx = P.vx * .3 + this.rand(-3, 3); P.vz = P.vz * .3 + this.rand(-3, 3); P.passTo = null; this.touch(p); this.ev('stick', { x: P.x, z: P.z }); continue;
       }
-      if (rv > (want ? 27 : p.has('big') ? 26 : 19)) { if (!want && P.shot && P.shot.team === p.team) continue; if (this.r() < .04 && !P.hot) { P.vx *= .5; P.vz *= .5; P.vx += this.rand(-3, 3); this.touch(p); this.ev('stick', { x: P.x, z: P.z }); P.shot = null; } continue; }
+      if (rv > (want ? 27 : p.has('big') ? 26 : 19)) { if (!want && P.shot && P.shot.team === p.team) continue; if (this.r() < SAFE.tip && !P.hot) { P.vx *= .5; P.vz *= .5; P.vx += this.rand(-3, 3); this.touch(p); this.ev('stick', { x: P.x, z: P.z }); P.shot = null; } continue; }
       best = p; bd = d;
     }
     for (const g of this.goalies) if (g.up && g.g.hold <= 0 && g.grabCd <= 0 && hyp(P.vx, P.vz) < 9 && hyp(P.x - g.x, P.z - g.z) < .72 * g.size && P.y < .6) { this.freeze(g); return; }
@@ -1253,7 +1261,7 @@ class Sim {
   strip(o, dt) {
     const P = this.puck; for (const q of this.foes(o)) {
       if (!q.up || q.stun > 0 || q.grabCd > 0) continue; const d = hyp(q.x + Math.sin(q.face) * .6 * q.size - P.x, q.z + Math.cos(q.face) * .6 * q.size - P.z); if (d > .62) continue;
-      let rate = 1.5 * (q.human >= 0 ? 1.25 : this.brain[q.team].steal) * (o.dekeT > 0 ? .1 : 1) * (o.has('big') ? .15 : 1) * (o.immune > 0 ? 0 : 1) * (o.cls === 'strong' ? .75 : 1);
+      let rate = 1.5 * (q.human >= 0 ? 1.25 : this.brain[q.team].steal) * (o.dekeT > 0 ? .1 : 1) * (o.has('big') ? .15 : 1) * (o.immune > 0 ? 0 : 1) * (o.cls === 'strong' ? .75 : 1) * (!this.people(o.team) ? 1 : this.time - (o.recv ?? -9) < SAFE.settle ? 0 : SAFE.strip);
       if (this.r() < rate * dt) { this.loose(o, this.rand(-3, 3), this.rand(-3, 3)); o.grabCd = .35; q.s.steal++; this.ev('stick', { x: P.x, z: P.z }); return; }
     }
   }
@@ -1392,7 +1400,7 @@ Object.assign(Sim.prototype, {
         if (roll && !o.goalie && o.immune <= 0) {
           const dx = o.x + o.vx * .12 - p.x, dz = o.z + o.vz * .12 - p.z;
           const wall = rinkSD(o.x, o.z, this.tmp) > -2.1 && Math.abs(o.z) < 12 && dx * this.tmp.nx > .3 ? 2.2 : 1;      // he is by the low boards: send him over
-          if (d < 1.4 + B.check * 1.0 && this.r() < B.check * .42 * wall) this.check(p, dx, dz); else if (d < 1.9 && this.r() < B.steal * .30) { if (d < 1.6 && this.r() < .3) this.lift(p); else this.poke(p); }
+          if (d < 1.4 + B.check * 1.0 && this.r() < B.check * .42 * wall * (this.people(o.team) ? SAFE.check : 1)) this.check(p, dx, dz); else if (d < 1.9 && this.r() < B.steal * .30) { if (d < 1.6 && this.r() < .3) this.lift(p); else this.poke(p); }
         } else if (roll && o.goalie && d < 1.8 && this.r() < B.check * .18) this.check(p, o.x - p.x, o.z - p.z);
         break;
       }
