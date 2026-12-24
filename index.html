@@ -314,7 +314,7 @@ th{font-weight:800;color:var(--corn)}
       <p class="intro small"><strong>Online:</strong> Host online opens a party with a four-letter code. Friends choose Join a party and type the code, or pick your party from the list. Up to six can play, and CPU skaters fill the empty places.</p>
       <div class="tips">
         <div><h3>Scoring</h3><p>Point at a corner of the net and the puck goes there. Goalies see long shots coming, so get in close, or move the puck across and catch them on the wrong side.</p></div>
-        <div><h3>One-timer</h3><p>When a pass is coming to you near their net, a ring closes in on your skater. Hit shoot just as it closes and he fires first time, straight at the goal. Better timing makes a better shot.</p></div>
+        <div><h3>One-timer</h3><p>When a pass is coming to you near their net, a ring closes in on your skater. Hit shoot just as it closes and he fires first time, straight at the goal. Dead-on timing finds the open side. Anything less is an easier save.</p></div>
         <div><h3>Passing</h3><p>The broken ring shows who will get it. Hold the button to pass harder. Keep holding until your ring is full and yellow, and the puck lifts over the sticks of anyone standing in the way. Point at open ice to pass into space.</p></div>
         <div><h3>Hitting</h3><p>Big skaters flatten anyone. Small ones bounce off big ones. Hit somebody beside the low side boards and he goes over into the snow. Yes, you can flatten the goalie.</p></div>
       </div>
@@ -390,8 +390,8 @@ const POWER_DROP = 0.2;                 // how often flattening somebody knocks 
    burn: how often a flaming shot goes through him instead of off him, and hotV how fast it is */
 const SNIPE = { quick: .02, full: .05, foolQ: .12, foolF: .32, tip: .10, slide: .60, wideQ: .90, wideF: .80, near: 7.5, far: 11.5, burn: .28, hotV: 41 };
 /* one-timers: only off a pass that gets to you within reach metres of their net. early and late: how long before the puck arrives, and after it, a press still counts.
-   dead: how close to the moment is perfect. Perfect timing goes hard to the open side, a near miss goes at the net somewhere. rob1, rob2: how often the goalie throws himself across in time */
-const ONE = { reach: 7.5, early: .26, late: .20, dead: .085, hard: .85, soft: .65, rob1: .42, rob2: .36 };
+   dead: how close to the moment is perfect, and that is meant to be hard. Perfect timing goes hard to the open side. Anything else is weaker and pulled towards the goalie, by pull. rob1, rob2: how often he throws himself across in time */
+const ONE = { reach: 7.5, early: .26, late: .20, dead: .025, hard: .85, soft: .65, pull: .05, rob1: .42, rob2: .38 };
 const UP_TIME = .62, KEEPER_UP = .42;    // seconds to climb back onto the skates: a goalie is quicker about it
 const ICE_TIME = 4;                     // seconds somebody stays frozen if he does not break out
 
@@ -734,8 +734,8 @@ class Sim {
         /* a pass met on the button close to their net goes straight back out at it. Somebody playing from elsewhere has timed it on his own screen and tells us how it went */
         const since = this.time - (p.recv ?? -9), told = down('ace') ? 2 : down('one') ? 1 : 0; let gone = false;
         if (net) { if (told && since < 1.2 && this.atNet(p, 2)) gone = this.oneTimer(h, p, told > 1, i.at); else if (down('shoot')) p.charge = 0; }
-        else if (h.tap > -9) { const e = p.recv - h.tap; h.tap = -9; if (p.one && e <= ONE.early) gone = this.oneTimer(h, p, e <= ONE.dead); else if (i.shoot) this.windUp(p); }      // too soon: then it is an ordinary wind-up
-        else if (p.one && since <= ONE.late && (down('shoot') || flick)) { h.used = h.used || flick; gone = this.oneTimer(h, p, since <= ONE.dead); }
+        else if (h.tap > -9) { const e = Math.min(p.recv - h.tap, h.tapE); h.tap = -9; if (p.one && p.recv - h.tapT <= ONE.early) gone = this.oneTimer(h, p, e <= ONE.dead); else if (i.shoot) this.windUp(p); }      // too soon: then it is an ordinary wind-up
+        else if (p.one && since <= ONE.late && (down('shoot') || flick)) { h.used = h.used || flick; gone = this.oneTimer(h, p, Math.min(since, Math.abs(this.time - (h.exp ?? -9))) <= ONE.dead); }
         else if (down('shoot')) p.charge = 0;
         if (gone) { Object.assign(q, i); return; }
         if (p.charge >= 0 && !i.shoot && !h.wind) this.shoot(p, p.charge, this.where(p, i));
@@ -752,7 +752,7 @@ class Sim {
       } else if (i.claim && this.early(h, i, q)) {
         /* nothing yet */
       } else {
-        if (this.coming(p)) { if (!net && (down('shoot') || flick)) { h.tap = this.time; h.used = h.used || flick; } if (down('pass')) { h.tap = -9; h.preload = true; } }
+        if (this.coming(p)) { const due = net ? -1 : this.due(p); if (due >= 0) h.exp = this.time + due; if (!net && (down('shoot') || flick)) { h.tap = h.tapT = this.time; h.tapE = due < 0 ? 9 : due; h.used = h.used || flick; } if (down('pass')) { h.tap = -9; h.preload = true; } }
         else {
           h.tap = -9;
           if (down(i.sep ? 'hit' : 'shoot')) { const f = i.aim && this.under(i, this.foes(p), 1.3); if (f && hyp(f.x - p.x, f.z - p.z) < 5) this.check(p, f.x + f.vx * .2 - p.x, f.z + f.vz * .2 - p.z); else this.check(p, i.mx, i.mz); }   // point at somebody to go for him
@@ -777,7 +777,7 @@ class Sim {
   windUp(p) { p.charge = 0; }
   /* first touch and away. There is no time to aim, so it goes at the net by itself: to the open side if the timing was perfect */
   oneTimer(h, p, sweet, at) { const late = String(h.dev).startsWith('net:') ? clamp(this.time - (p.recv ?? this.time), 0, .4) : 0; at = at || this.mark(p, sweet); p.recv = h.tap = -9; p.one = false; h.wind = false; this.shoot(p, sweet ? ONE.hard : ONE.soft, at, { one: true, sweet, late }); return true; }
-  mark(p, sweet) { const P = this.puck, w = NET.HW - .16, open = this.openSide(P.x, P.z, this.goalies[1 - p.team]), s = sweet || this.r() < .5 ? open : this.r() < .5 ? -1 : 1, up = this.r() < .5; return { x: s * w * (sweet ? this.rand(.66, 1) : this.rand(.15, 1)), y: sweet ? (up ? this.rand(.70, 1.05) : this.rand(.08, .35)) : this.rand(.08, .85), sure: true }; }
+  mark(p, sweet) { const P = this.puck, w = NET.HW - .16, open = this.openSide(P.x, P.z, this.goalies[1 - p.team]), up = this.r() < .5, G = this.goalies[1 - p.team]; return { x: sweet ? open * w * this.rand(.66, 1) : clamp(lerp(this.rand(-1, 1) * w, clamp(G.x, -w, w), ONE.pull), -w, w), y: sweet ? (up ? this.rand(.70, 1.05) : this.rand(.08, .35)) : this.rand(.08, .75), sure: true }; }
   /* right-stick shooting: pull back to wind up, push at the net to let it go, sideways to deke */
   stick(h, p, i, dt) {
     const fwd = i.rsy * this.dir[p.team]; if (h.used) return;
@@ -1566,7 +1566,7 @@ Object.assign(Sim.prototype, {
    Your own skater answers your hands at once, and is nudged back
    into line whenever the host sees it differently.
    ============================================================ */
-const WIRE = 5;                                       // both sides must speak the same version
+const WIRE = 6;                                       // both sides must speak the same version
 const W_STATE = ['play', 'down', 'getup', 'climb', 'frozen'], W_PHASE = ['faceoff', 'play', 'goal', 'horn', 'over'], W_KEYS = ['shoot', 'pass', 'deke', 'dive', 'lob', 'juke', 'hit', 'lift', 'one', 'ace'];      // the last two are one-timers, already timed: near enough, and perfect
 const W_ACT = ['', 'pass', 'shot', 'check', 'poke', 'lift', 'lifted', 'deke', 'spin', 'dive'], W_SAVE = ['', 'body', 'legs', 'glove', 'block'];
 /* what a guest needs to hear about. The rest is decoration his own machine can make up */
@@ -1657,7 +1657,7 @@ class Mirror extends Sim {
   news(p) { const N = this.buf[this.buf.length - 1]; return N && this.mode === 'host' && p === this.mine && N.k[7] === this.all.indexOf(p) && N.k[6] < 0 ? N : null; }
   coming(p) { return super.coming(p) || !!this.news(p); }
   due(p) { const N = this.news(p); if (!N) return p === this.mine && this.mode === 'host' ? -1 : super.due(p); const age = clamp((this.now - this.off - N.h) / 1000, 0, .15), vx = N.k[3] / 10, vz = N.k[4] / 10; return this.until(p, N.k[0] / 100 + vx * age, N.k[1] / 100 + vz * age, vx, vz); }
-  mineNow(p, h, was) { const got = was || this.buf.slice(-5).some(q => q.k[7] === this.all.indexOf(p)); p.recv = got ? this.time : -9; p.one = got && this.atNet(p); if (h.inp.shoot && !h.prev.shoot) h.tap = this.time; }
+  mineNow(p, h, was) { const got = was || this.buf.slice(-5).some(q => q.k[7] === this.all.indexOf(p)); p.recv = got ? this.time : -9; p.one = got && this.atNet(p); if (h.inp.shoot && !h.prev.shoot) { h.tap = h.tapT = this.time; h.tapE = 0; } }
   windUp(p) { this.mum = false; super.windUp(p); }
   oneTimer(h, p, sweet) { const at = this.mark(p, sweet); this.shotK = sweet ? 'ace' : 'one'; this.shotT = this.time + .1; this.shotAt = at; this.mum = !!h.inp.shoot; return super.oneTimer(h, p, sweet, at); }
   /* what my hands tell the host: a swing at a pass that has not arrived yet stays between me and the puck until it does */
