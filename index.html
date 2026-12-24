@@ -201,6 +201,10 @@ th{font-weight:800;color:var(--corn)}
 @media(max-height:560px) and (min-width:560px){.title{place-items:center}.title .lead{width:min(820px,100%);height:auto;display:grid;grid-template:auto auto/minmax(0,1.1fr) minmax(0,1fr);align-items:center;column-gap:24px}.title nav{grid-area:1/2/3/3;gap:11px;align-self:center;padding:0}.title nav button{min-height:44px;font-size:1.15rem}.title nav .big{font-size:1.6rem}.title p{justify-self:center;font-size:1.15rem;margin:0}#board{font-size:.80rem}.door-panel{padding-top:14px}.title img{max-height:none}
   .phead{grid-template-columns:auto auto auto minmax(0,9em);gap:8px 14px;margin-bottom:9px}.phead h2{grid-column:auto;font-size:1.6rem}.phead .field{grid-column:auto}.phead .field span{display:none}.code b{font-size:1.9rem}.sides.two .team{padding:6px 10px 9px}.tname{min-height:40px}.tname .crest{width:32px;height:32px}.tname h3{font-size:1.2rem}.tname p{font-size:.92rem;line-height:1.1}.team .tname button{min-height:40px;font-size:1rem}.seats{gap:5px;margin-top:0}.team .seat{min-height:40px;font-size:1.1rem}#s-party .door-panel>.row,#s-join .row{margin-top:8px;padding-top:12px;padding-bottom:14px}#s-party .big,#s-join .big{font-size:1.35rem;min-height:44px}#s-party .door-panel>.row{bottom:-28px}}
 @media(prefers-reduced-motion:reduce){.door,button,.dev .knob{transition:none}.shout,.shout.out,.bump{animation:none}}
+/* the pointer, while the game is holding the mouse */
+#sight{position:fixed;left:0;top:0;width:0;height:0;pointer-events:none;will-change:transform}
+#sight img{position:absolute;left:-22px;top:-22px;width:44px;height:44px;max-width:none}
+#sight[data-k=free] img+img,#sight[data-k=net] img:first-child{visibility:hidden}
 
 </style>
 </head>
@@ -320,7 +324,7 @@ th{font-weight:800;color:var(--corn)}
   </section>
 
   <section class="screen" id="s-options" hidden>
-    <div class="door-panel"><h2>Sound and settings</h2><div class="vols" id="vols"></div><p class="note left"><kbd>M</kbd> mutes everything, any time.</p><div class="opts" id="gameOpts"></div><div class="row"><button class="big" data-do="back" type="button">Done</button></div></div>
+    <div class="door-panel"><h2>Sound and settings</h2><div class="vols" id="vols"></div><p class="note left"><kbd>M</kbd> mutes everything, any time. <span id="fullNote">Hold <kbd>Esc</kbd> to leave full screen.</span></p><div class="opts" id="gameOpts"></div><div class="row"><button class="big" data-do="back" type="button">Done</button></div></div>
   </section>
 
   <section class="screen" id="s-pause" hidden>
@@ -335,6 +339,7 @@ th{font-weight:800;color:var(--corn)}
   </section>
 </main>
 
+<div id="sight" aria-hidden="true" hidden></div>
 <div id="toast" role="status"></div>
 <div id="padbar" aria-hidden="true" hidden><span><kbd class="pb a">A</kbd> Select</span><span><kbd class="pb b">B</kbd> Back</span></div>
 
@@ -2889,8 +2894,8 @@ class Input {
     addEventListener('keyup', e => { this.k.delete(e.code); if (e.code === 'Space') e.preventDefault(); }); addEventListener('blur', () => { this.clear(); if (this.playing && this.onblur) this.onblur(); });
     /* mouse events rather than pointer events: those stay quiet about a second button while the first is held */
     const M = this.mouse, finger = () => performance.now() - this.fingerT < 900;                       // taps on glass also send pretend mouse clicks
-    addEventListener('mousemove', e => { if (finger()) return; const far = hyp(e.clientX - M.x, e.clientY - M.y); M.go = M.go * .7 + far; M.travel += far; M.x = e.clientX; M.y = e.clientY; if (M.go > 7) this.aimBy = 'mouse'; if (!e.buttons) M.shoot = M.pass = false; });
-    canvas.addEventListener('mousedown', e => { if (finger()) return; M.x = e.clientX; M.y = e.clientY; this.aimBy = 'mouse'; this.kind = 'kb'; this.last = 'kb'; window.focus(); const b = e.button === 2 || (e.button === 0 && e.ctrlKey) ? 'pass' : e.button === 0 ? 'shoot' : ''; if (b) { M[b] = true; this.tap.add(b); } else e.preventDefault(); });
+    addEventListener('mousemove', e => { if (finger()) return; const q = v => clamp(v || 0, -400, 400), x = this.held ? clamp(M.x + q(e.movementX), 0, innerWidth - 1) : e.clientX, y = this.held ? clamp(M.y + q(e.movementY), 0, innerHeight - 1) : e.clientY, far = hyp(x - M.x, y - M.y); M.go = M.go * .7 + far; M.travel += far; M.x = x; M.y = y; if (M.go > 7) this.aimBy = 'mouse'; if (!e.buttons) M.shoot = M.pass = false; });
+    canvas.addEventListener('mousedown', e => { if (finger()) return; if (!this.held) { M.x = e.clientX; M.y = e.clientY; } this.aimBy = 'mouse'; this.kind = 'kb'; this.last = 'kb'; window.focus(); const b = e.button === 2 || (e.button === 0 && e.ctrlKey) ? 'pass' : e.button === 0 ? 'shoot' : ''; if (b) { M[b] = true; this.tap.add(b); } else e.preventDefault(); });
     addEventListener('mouseup', e => { if (e.button === 2 || !e.buttons) M.pass = false; if (e.button === 0) M.shoot = false; }); addEventListener('contextmenu', e => { if (this.playing || e.target === canvas) e.preventDefault(); }); this.touchSetup();
   }
   clear() { this.k.clear(); this.tap.clear(); this.mouse.shoot = this.mouse.pass = false; Object.assign(this.t, { mx: 0, mz: 0, shoot: false, pass: false, deke: false, dive: false }); }
@@ -2919,6 +2924,35 @@ class Input {
   }
   rumble(dev, k) { if (!dev.startsWith('pad')) return; const p = this.pads.find(q => 'pad' + q.index === dev); try { p && p.vibrationActuator && p.vibrationActuator.playEffect('dual-rumble', { duration: 90 + k * 160, strongMagnitude: k, weakMagnitude: k * .6 }).catch(() => {}); } catch (e) { /* no motor */ } }
 }
+
+/* ---------- the whole screen, and a mouse that stays in it ----------
+   A browser allows either only just after a click or a key, and always leaves a way out: holding Esc. A tap of Esc is kept for the game, where the browser lets us */
+class Stage {
+  constructor(canvas, input) {
+    this.cv = canvas; this.I = input; this.el = document.getElementById('sight'); this.quiet = this.tried = this.fails = 0; this.ours = this.freed = this.busy = false; this.look = ''; const D = document;
+    for (const t of ['fullscreenchange', 'webkitfullscreenchange']) D.addEventListener(t, () => { this.hush(); this.fails = 0; if (this.full) this.quietly(() => navigator.keyboard && navigator.keyboard.lock && navigator.keyboard.lock(['Escape'])); });
+    D.addEventListener('pointerlockerror', () => { this.freed = false; this.fails++; });
+    D.addEventListener('pointerlockchange', () => { const on = input.held = this.held, asked = this.ours || performance.now() < this.quiet; this.ours = false; if (on) { this.fails = 0; this.freed = false; } else if (asked) this.freed = true; else if (this.onlost) this.onlost(); this.draw(); });
+  }
+  quietly(f) { try { const r = f(); if (r && r.catch) r.catch(() => {}); } catch (e) { /* not allowed here, and nothing depends on it */ } }
+  get can() { return !!(document.fullscreenEnabled || document.webkitFullscreenEnabled); }
+  get full() { return !!(document.fullscreenElement || document.webkitFullscreenElement); }
+  get held() { return !!document.pointerLockElement && document.pointerLockElement === this.cv; }
+  /* going in or out of full screen can take the focus or the mouse away for a moment. That is not somebody leaving */
+  hush() { this.quiet = performance.now() + 900; }
+  async fill(on) {
+    if (!this.can || this.busy || on === this.full) return; this.busy = true; this.hush(); const D = document, r = D.documentElement;
+    try { if (on) await (r.requestFullscreen ? r.requestFullscreen({ navigationUI: 'hide' }) : r.webkitRequestFullscreen()); else { this.quietly(() => navigator.keyboard && navigator.keyboard.unlock && navigator.keyboard.unlock()); await (D.exitFullscreen ? D.exitFullscreen() : D.webkitExitFullscreen()); } } catch (e) { /* the page has to do without */ } this.busy = false;
+  }
+  /* hold on to the mouse, or let it go */
+  keep(want) {
+    if (!want) { if (this.held) { this.ours = true; document.exitPointerLock(); } return; } const now = performance.now(), U = navigator.userActivation;
+    if (this.held || !this.cv.requestPointerLock || this.fails > 5 || now - this.tried < 450 || !document.hasFocus() || !(this.freed || !U || U.isActive)) return; this.tried = now; this.quietly(() => this.cv.requestPointerLock());
+  }
+  /* a held mouse has no pointer of its own, so we draw it */
+  show(k) { if (k !== this.look) { this.look = k; if (!this.el.childElementCount) for (const net of [false, true]) { const i = new Image(); i.alt = ''; i.src = cursorImage(net)[devicePixelRatio > 1.2 ? 1 : 0]; this.el.append(i); } this.el.dataset.k = k; } this.draw(); }
+  draw() { const on = this.held && (this.look === 'free' || this.look === 'net'), M = this.I.mouse; if (this.el.hidden === on) this.el.hidden = !on; if (on) this.el.style.transform = `translate(${M.x}px,${M.y}px)`; }
+}
 </script>
 <script>
 /* ============================================================
@@ -2927,7 +2961,8 @@ class Input {
 const $ = id => document.getElementById(id), esc = s => String(s).replace(/[&<>"']/g, c => '&#' + c.charCodeAt(0) + ';'), nth = n => n + (['th', 'st', 'nd', 'rd'][n % 100 > 10 && n % 100 < 14 ? 0 : n % 10] || 'th');
 const OPTS = {
   skill: { label: 'Skill level', names: ['Easy', 'Medium', 'Hard'], def: 0 }, match: { label: 'Match', vals: [0, 3, 5, 7, 10, 15, 20], names: ['3 periods', 'First to 3', 'First to 5', 'First to 7', 'First to 10', 'First to 15', 'First to 20'], def: 0 }, pace: { label: 'Game speed', vals: [.87, 1, 1.15], names: ['Slow', 'Medium', 'Fast'], def: 1 }, power: { label: 'Power-ups', names: ['Off', 'On'], def: 1 }, ends: { label: 'Ends', names: ['Swap each period', 'Always attack up'], def: 0 },
-  shake: { label: 'Camera shake', names: ['Off', 'On'], def: 1 }, trail: { label: 'Puck trail', names: ['Off', 'On'], def: 1 }, hints: { label: 'Button hints', names: ['Off', 'On'], def: 1 }
+  shake: { label: 'Camera shake', names: ['Off', 'On'], def: 1 }, trail: { label: 'Puck trail', names: ['Off', 'On'], def: 1 }, hints: { label: 'Button hints', names: ['Off', 'On'], def: 1 },
+  full: { label: 'Full screen', names: ['Off', 'On'], def: 1 }, hold: { label: 'Keep mouse in game', names: ['Off', 'On'], def: 1 }
 };
 const matchRules = i => { const goals = OPTS.match.vals[i] || 0; return { limit: goals, periods: goals ? 0 : 3 }; };
 class UI {
@@ -2935,7 +2970,7 @@ class UI {
     this.g = game; this.screen = ''; this.stack = []; this.shouts = []; this.tags = new Map(); this.sc = [-1, -1];
     document.querySelectorAll('[data-crest]').forEach(e => { const c = sheet(200), g = c.getContext('2d'); g.fillStyle = TEAMS[+e.dataset.crest].dark; g.beginPath(); g.arc(100, 100, 94, 0, TAU); g.fill(); g.strokeStyle = CREAM; g.lineWidth = 9; g.stroke(); mark(g, +e.dataset.crest, 100, 106, 148); e.style.backgroundImage = `url(${c.toDataURL()})`; });
     for (const id of ['legend', 'legend2']) $(id).innerHTML = POWER_IDS.map(k => `<div><img src="${capImage(k)}" alt=""><p><b>${POWERS[k].name}</b><span>${POWERS[k].desc}</span></p></div>`).join('');
-    this.options('setupOpts', ['skill', 'match', 'pace', 'power', 'ends']); this.options('gameOpts', ['shake', 'trail', 'hints']); $('vols').innerHTML = Object.entries(VOLS).map(([k, n]) => `<label class="vol" for="vol-${k}"><span>${n}</span><input type="range" id="vol-${k}" data-vol="${k}" min="0" max="100" step="5"><output></output></label>`).join('');
+    this.options('setupOpts', ['skill', 'match', 'pace', 'power', 'ends']); const big = game.stage.can, mouse = matchMedia('(any-pointer:fine)').matches; this.options('gameOpts', ['shake', 'trail', 'hints', ...(big ? ['full'] : []), ...(mouse ? ['hold'] : [])]); $('fullNote').hidden = !big || !mouse; $('vols').innerHTML = Object.entries(VOLS).map(([k, n]) => `<label class="vol" for="vol-${k}"><span>${n}</span><input type="range" id="vol-${k}" data-vol="${k}" min="0" max="100" step="5"><output></output></label>`).join('');
     for (const e of document.querySelectorAll('[data-vol]')) { this.showVol(e.dataset.vol); e.addEventListener('input', () => this.setVol(e.dataset.vol, +e.value)); e.addEventListener('change', () => { game.sound.taste(e.dataset.vol, true); game.save(); }); }
     document.addEventListener('click', e => { game.sound.wake(); const b = e.target.closest('button'); if (!b || b.disabled || b.closest('#touch')) return; this.press(b, e); }); document.addEventListener('keydown', () => game.sound.wake(), { once: false });
     addEventListener('pointermove', () => this.focusOff(), { passive: true });
@@ -3046,9 +3081,11 @@ class UI {
 const far = d => d === 'gone' || String(d).startsWith('net:');                 // somebody at another machine, or nobody any more
 class Game {
   constructor() {
-    this.set = {}; for (const k in OPTS) this.set[k] = OPTS[k].def; this.sides = { kb: 0, kb2: 1, touch: 1 }; this.line = DEFAULT_LINES.map(l => l.slice()); this.sound = new Sound(); this.load(); this.canvas = $('ice'); this.input = new Input(this.canvas); this.input.onblur = () => { if (!window.__TEST__ && this.sim && this.sim.humans.some(h => h.dev === 'kb' || h.dev === 'kb2')) this.pause(true); }; this.input.onjoin = p => this.join(p); this.input.onmute = () => this.ui.toast(this.sound.mute() ? 'Sound off. Press M to turn it back on' : 'Sound on'); this.acc = 0; this.stop = 0; this.mode = 'title'; this.sim = null; this.watching = false; this.slow = 0; this.nSlow = 0; this.party = new Party(this);
+    this.set = {}; for (const k in OPTS) this.set[k] = OPTS[k].def; this.sides = { kb: 0, kb2: 1, touch: 1 }; this.line = DEFAULT_LINES.map(l => l.slice()); this.sound = new Sound(); this.load(); this.canvas = $('ice'); this.input = new Input(this.canvas); this.stage = new Stage(this.canvas, this.input); this.stage.onlost = () => { if (this.mode === 'play' && !this.busy) this.pause(true); }; this.input.onblur = () => { if (!window.__TEST__ && performance.now() > this.stage.quiet && this.sim && this.sim.humans.some(h => h.dev === 'kb' || h.dev === 'kb2')) this.pause(true); }; this.input.onjoin = p => this.join(p); this.input.onmute = () => this.ui.toast(this.sound.mute() ? 'Sound off. Press M to turn it back on' : 'Sound on'); this.acc = 0; this.stop = 0; this.mode = 'title'; this.sim = null; this.watching = false; this.slow = 0; this.nSlow = 0; this.party = new Party(this);
   }
   load() { try { const d = JSON.parse(localStorage.getItem('barn-burner') || '{}'); for (const k in this.set) if (Number.isInteger(d.set?.[k]) && d.set[k] < OPTS[k].names.length && d.set[k] >= 0) this.set[k] = d.set[k]; for (const k in VOLS) { const v = d.vol?.[k]; if (typeof v === 'number' && v >= 0 && v <= 100) this.sound.vol[k] = v; else if (!d.vol && d.set) { const old = { fx: 'sfx', crowd: 'sfx', horn: 'sfx', music: 'music', voice: 'voice' }[k]; if (old && d.set[old] === 0) this.sound.vol[k] = 0; } } if (Array.isArray(d.line) && d.line.length === 2 && d.line.every(l => Array.isArray(l) && l.length === 3 && new Set(l).size === 3 && l.every(byId))) this.line = d.line; } catch (e) { /* fine without */ } }
+  /* the first click on the page fills the screen, and so does any later one if somebody has come out of it */
+  filling() { this.tame = !(window.__TEST__ && !window.__FULL__); if (this.tame) addEventListener('click', e => { const t = e.target; if (this.set.full && !(t && t.matches && t.matches('input') && matchMedia('(pointer:coarse)').matches)) this.stage.fill(true); }); }
   save() { try { localStorage.setItem('barn-burner', JSON.stringify({ set: this.set, line: this.line, vol: this.sound.vol })); } catch (e) { /* fine without */ } }
 
   async boot() {
@@ -3056,7 +3093,7 @@ class Game {
     const small = matchMedia('(pointer:coarse)').matches && Math.min(innerWidth, innerHeight) < 820; this.maxPix = small ? 1.1e6 : 2.4e6; this.q = 1;
     try { this.show = new Show(this.canvas, small ? 0 : 1); } catch (e) { $('load').textContent = 'This game needs WebGL 2, and this browser has it switched off or does not support it.'; console.error(e); return; }
     let inTime = document.fonts.check('64px Shrikhand'); fonts.then(() => { if (!inTime) { this.show.repaint(); this.logo(); } }); this.ui = new UI(this); this.logo(); if (matchMedia('(pointer:coarse)').matches) { this.sides.touch = 0; this.sides.kb = 1; } if (matchMedia('(prefers-reduced-motion:reduce)').matches) this.set.shake = 0;
-    for (const k in OPTS) this.applySettings(k, true); this.attract(); this.size(); addEventListener('resize', () => this.size()); document.addEventListener('visibilitychange', () => { this.away(document.hidden); if (document.hidden) { if (this.mode === 'play' && !this.party.on) this.pause(true); this.sound.hush(true); } else this.sound.hush(this.mode === 'pause' && this.ui.screen !== 'options'); });
+    for (const k in OPTS) this.applySettings(k, true); this.filling(); this.attract(); this.size(); addEventListener('resize', () => this.size()); document.addEventListener('visibilitychange', () => { this.away(document.hidden); if (document.hidden) { if (this.mode === 'play' && !this.party.on) this.pause(true); this.sound.hush(true); } else this.sound.hush(this.mode === 'pause' && this.ui.screen !== 'options'); });
     this.canvas.addEventListener('webglcontextlost', e => { e.preventDefault(); $('load').textContent = 'The graphics driver reset. Reload the page to carry on.'; $('load').classList.add('say'); $('doors').classList.add('shut'); });
     this.ui.go('title', true); this.draw(1 / 60); await tick(); $('doors').classList.remove('shut'); $('load').classList.remove('say'); this.last = performance.now(); if (!window.__TEST__) { requestAnimationFrame(t => { this.last = t; this.loop(t); }); setInterval(() => { if (this.party.on && !this.bg && performance.now() - this.last > 260) this.away(true); }, 120); } this.ready = true;
     const inv = !(window.claude && window.claude.use) && new URLSearchParams(location.search).get('party'); if (inv) { this.ui.go('join'); $('jcode').value = cleanCode('party=' + inv); this.party.join('party=' + inv); }
@@ -3065,7 +3102,7 @@ class Game {
   logo() { const c = sheet(1180, 720), g = c.getContext('2d'); g.translate(590, 380); g.rotate(-.055); flames(g, 0, 70, 1010, 400, ['#d9461c', '#f58a1f', '#ffd04a'], 8); g.textAlign = 'center'; g.textBaseline = 'middle'; g.lineJoin = 'round'; const L = [['Barn', -96, 290], ['Burner', 142, 330]]; for (const [col, w, dy] of [['#3d0f0a', 74, 12], ['#a32420', 46, 0]]) for (const [t, y, px] of L) { fit(g, t, 1040, px, SCRIPT); g.strokeStyle = col; g.lineWidth = w; g.strokeText(t, 0, y + dy); } for (const [t, y, px] of L) { fit(g, t, 1040, px, SCRIPT); g.fillStyle = '#e2b56a'; g.fillText(t, 0, y + 9); g.fillStyle = CREAM; g.fillText(t, 0, y); } $('logo').src = c.toDataURL(); }
   size() { const w = innerWidth, h = innerHeight, d = Math.min(devicePixelRatio || 1, 2), k = Math.min(d, Math.sqrt(this.maxPix / (w * h))) * this.q; this.w = w; this.h = h; this.show.R.resize(Math.max(2, Math.round(w * k)), Math.max(2, Math.round(h * k))); if (this.ui) this.ui.br = null; this.sideShift(); }
   sideShift() { const s = this.show; if (!s) return; s.side = 0; s.lift = undefined; const wide = this.w > 900; if (this.ui?.screen === 'title') s.side = wide ? .40 : 0; if (this.ui?.screen === 'end' && wide) s.side = (500 + this.w * .08) / this.w; if (this.ui?.screen === 'end' && !wide) s.lift = -.10; if (this.ui?.screen === 'skaters') s.lift = this.w / this.h < .8 ? .40 : .62; }
-  applySettings(k, quiet) { const v = this.set[k]; if (this.show) { if (k === 'shake') this.show.calm = !v; if (k === 'trail') this.show.trailOn = !!v; } if (!quiet) this.save(); }
+  applySettings(k, quiet) { const v = this.set[k]; if (this.show) { if (k === 'shake') this.show.calm = !v; if (k === 'trail') this.show.trailOn = !!v; } if (!quiet) { this.save(); if (k === 'full' && this.tame) this.stage.fill(!!v); } }
   val(k) { return (OPTS[k].vals || [])[this.set[k]] ?? this.set[k]; }
 
   /* ---------- screens ---------- */
@@ -3137,6 +3174,7 @@ class Game {
   }
   tick(dt) {
     const I = this.input; I.poll(); this.party.tick(performance.now()); while (I.nav.length) { const n = I.nav.shift(); if (this.busy) continue; if (n === 'pause') this.pause(true); else if (this.mode === 'pause' && n === 'start') this.pause(false); else this.ui.nav(n); } if (this.ui.screen === 'setup' && I.devices().length !== this.nDev) this.drawSetup(); const pb = I.kind === 'pad' && this.ui.screen !== ''; if (pb !== this.pb) $('padbar').hidden = !(this.pb = pb);
+    this.stage.keep(!!this.tame && !!this.set.hold && this.mode === 'play' && !this.busy && I.aimBy === 'mouse' && this.sim.humans.some(h => h.dev === 'kb'));
     if (this.ui.screen === 'join') this.ui.browse(dt); this.advance(dt); this.draw(dt);
   }
   advance(dt) {
@@ -3155,7 +3193,7 @@ class Game {
     const I = this.input, h = live && this.mode === 'play' && s.humans.find(q => q.dev === 'kb'), on = !!h && I.aimBy === 'mouse'; I.at = on ? this.show.pick(I.mouse.x, I.mouse.y, this.w, this.h) : null; this.show.peek = on ? [clamp(I.mouse.x / this.w * 2 - 1, -1, 1), clamp(I.mouse.y / this.h * 2 - 1, -1, 1)] : null;
     let c = ''; if (h) { c = on ? 'free' : 'none'; if (on && h.sk && s.puck.owner === h.sk) { const w = s.spot(h.sk, I.at); if (w && w.x !== undefined) c = 'net'; } } this.cursor(c); this.ui.corner(on ? 'mouse' : live && s.humans.some(q => q.dev.startsWith('pad')) ? 'pad' : '');
   }
-  cursor(k) { if (this.cur === k) return; this.cur = k; const st = this.canvas.style; st.cursor = k === 'none' ? 'none' : ''; if (k === 'free' || k === 'net') { const [a, b] = cursorImage(k === 'net'); st.cursor = `url(${a}) 22 22, crosshair`; st.cursor = `image-set(url(${a}) 1x, url(${b}) 2x) 22 22, crosshair`; } }
+  cursor(k) { this.stage.show(k); if (this.cur === k) return; this.cur = k; const st = this.canvas.style; st.cursor = k === 'none' ? 'none' : ''; if (k === 'free' || k === 'net') { const [a, b] = cursorImage(k === 'net'); st.cursor = `url(${a}) 22 22, crosshair`; st.cursor = `image-set(url(${a}) 1x, url(${b}) 2x) 22 22, crosshair`; } }
   react(e, s, live) { this.show.on(e, s); if (!live) return; if (!(e.type === 'switch' && s.humans[e.h] && far(s.humans[e.h].dev))) this.sound.on(e, s); this.ui.on(e, s); if (e.type === 'hit' && e.down) { if (!(s instanceof Mirror)) this.stop = Math.max(this.stop, clamp((e.v - 6) * .012, .03, .10)); for (const h of s.humans) if (h.sk === e.a || h.sk === e.b) this.input.rumble(h.dev, h.sk === e.b ? 1 : .6); } if (e.type === 'over' && !(s instanceof Mirror)) this.stop = .12; if (e.type === 'gameover') { this.ui.shout(TEAMS[e.team].name + ' win!', { color: '#fff', stroke: TEAMS[e.team].dark, pri: 9, d: 2400 }); } }
   draw(dt) {
     const s = this.sim, m = this.mode, still = m === 'pause' && !this.party.live; const mode = m === 'title' ? 'title' : m === 'lines' || m === 'end' ? 'lines' : 'play', opt = mode === 'lines' ? { hide: p => !this.stars.includes(p), noPuck: true } : {}; if (this.w !== innerWidth || this.h !== innerHeight) this.size();
