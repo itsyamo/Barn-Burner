@@ -296,7 +296,7 @@ th{font-weight:800;color:var(--corn)}
   <section class="screen" id="s-how" hidden>
     <div class="door-panel wide">
       <h2>How to play</h2>
-      <p class="intro">A match is three periods of four minutes each, and the most goals wins. If it is level after that, the next goal wins. You can also choose to play first to a number of goals. There are no penalties, no offside and no icing, and after a goal the other team just digs the puck out and goes. <strong>Flatten people to knock power-ups loose.</strong> It happens about one time in five. Only the team that made the hit can pick it up: the ring on the ice shows whose it is.</p>
+      <p class="intro">A match is three periods of two minutes each, and the most goals wins. If it is level after that, the next goal wins. You can also choose to play first to a number of goals. There are no penalties, no offside and no icing, and after a goal the other team just digs the puck out and goes. <strong>Flatten people to knock power-ups loose.</strong> It happens about one time in five. Only the team that made the hit can pick it up: the ring on the ice shows whose it is.</p>
       <div class="scroll"><table>
         <thead><tr><th>With the puck</th><th>Without it</th><th>Xbox controller</th><th>Keyboard and mouse</th><th>Second player</th></tr></thead>
         <tbody>
@@ -382,7 +382,7 @@ const PUCK_R = 0.09;
 const PASS_HOLD = 0.6, PASS_MAX = 40, PASS_FULL = .985;  // seconds of holding for a full-strength pass, and how fast that is in metres a second
 const PADS = { knees: 0.41, kick: 0.26, reach: 0.25 };   // half the width a goalie covers on his knees; how far a leg shoots out, and how much wider he gets, once he has read a low shot
 const PERIOD = 1200;                    // twenty minutes on the board...
-const CLOCK_RATE = PERIOD / 240;        // ...that run off in four
+const CLOCK_RATE = PERIOD / 120;        // ...that run off in two
 const POWER_TIME = 13;                  // seconds a power-up lasts
 const POWER_DROP = 0.2;                 // how often flattening somebody knocks one loose
 /* people's shots, set against the arcade classic: most goals come from in close, off a pass, a move or a loose puck, and few from far out.
@@ -689,7 +689,7 @@ class Sim {
     this.items(dt);
 
     if (this.phase === 'play' && P.owner) this.stats[P.owner.team].poss += dt;
-    /* the clock runs on while they celebrate, and takes no notice of the game speed: four minutes is four minutes */
+    /* the clock runs on while they celebrate, and takes no notice of the game speed: two minutes is two minutes */
     if (this.phase === 'play' || (this.phase === 'goal' && this.winner < 0)) {
       const was = this.clock; this.clock = Math.max(0, was - dt * CLOCK_RATE / this.o.pace); if (this.lastPeriod && was > 60 && this.clock <= 60) this.ev('lastmin', {});
       if (this.phase === 'play' && this.clock <= 0 && (!P.shot || P.owner)) this.horn();
